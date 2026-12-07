@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="description" content="A calm, private workout tracker for planning training and logging consistency.">
+  <title>Form — Workout Tracker</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161a20'/%3E%3Cpath d='M9 24V15h4v9zm6 0V7h4v17zm6 0V11h4v13z' fill='%23e11d48'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body class="intro-open">
+  <div class="intro-overlay intro-active" id="introOverlay" role="dialog" aria-modal="true" aria-label="Form workout tracker introduction">
+    <div class="intro-scene" aria-hidden="true">
+      <svg class="intro-shapes" viewBox="0 0 600 600" fill="none">
+        <circle class="intro-shape intro-circle" cx="300" cy="300" r="190" pathLength="1"/>
+        <path class="intro-shape intro-triangle" d="M300 110 490 440H110Z" pathLength="1"/>
+        <rect class="intro-shape intro-square" x="150" y="150" width="300" height="300" pathLength="1"/>
+      </svg>
+      <div class="intro-wordmark"><span>F</span><span>O</span><span>R</span><span>M</span><span class="intro-period">.</span></div>
+      <p class="intro-tagline">TRAIN WITH INTENT</p>
+    </div>
+    <button class="intro-skip" id="skipIntro" type="button">Skip <span aria-hidden="true">↗</span></button>
+  </div>
+  <svg class="svg-defs" aria-hidden="true">
+    <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l4-1 11-11a2.1 2.1 0 0 0-3-3L5 16l-1 4Z"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v12m0 0 5-5m-5 5-5-5M5 20h14"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></symbol>
+    <symbol id="icon-spark" viewBox="0 0 24 24"><path d="m12 3 1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5L12 3ZM19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></symbol>
+  </svg>
+  <header class="site-header">
+    <a class="brand" href="./" aria-label="Form home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>FORM<span class="brand-period">.</span></span></a>
+    <div class="header-actions">
+      <span class="local-status"><span></span> Saved on this device</span>
+      <button class="icon-button replay-intro" id="replayIntro" type="button" aria-label="Replay intro" title="Replay intro"><svg class="icon" viewBox="0 0 24 24"><path d="M4 4v6h6M5.5 15a7 7 0 1 0 .5-7L4 10"/></svg></button>
+      <button class="button button-quiet button-small" id="exportButton" type="button"><svg class="icon"><use href="#icon-download"/></svg><span>Export</span></button>
+      <button class="button button-quiet button-small" id="importDataButton" type="button"><svg class="icon"><use href="#icon-upload"/></svg><span>Restore</span></button>
+      <input id="dataFileInput" type="file" accept="application/json,.json" hidden>
+    </div>
+  </header>
+  <main class="app-shell">
+    <section class="hero" aria-labelledby="pageTitle">
+      <div><p class="eyebrow">YOUR TRAINING, IN RHYTHM</p><h1 id="pageTitle">Show up. <span>Keep the streak.</span></h1><p class="hero-copy">A simple place for your plan, your progress, and the work you put in.</p></div>
+      <div class="hero-actions">
+        <button class="button button-secondary" id="openPlanImport" type="button"><svg class="icon"><use href="#icon-upload"/></svg> Import plan</button>
+        <button class="button button-primary" id="logTodayButton" type="button"><span class="button-check"><svg class="icon"><use href="#icon-check"/></svg></span> Worked out today</button>
+      </div>
+    </section>
+    <section class="stats-grid" aria-label="Monthly workout statistics">
+      <article class="stat-card"><div class="stat-icon"><svg class="icon"><use href="#icon-clock"/></svg></div><div><p class="stat-label">Time in motion</p><p class="stat-value"><span id="totalMinutes">0</span> <small>min</small></p><p class="stat-caption" id="minutesCaption">This month</p></div></article>
+      <article class="stat-card"><div class="stat-icon"><svg class="icon"><use href="#icon-check"/></svg></div><div><p class="stat-label">Sessions completed</p><p class="stat-value" id="sessionCount">0</p><p class="stat-caption">Every session counts</p></div></article>
+      <article class="stat-card completion-card"><div class="stat-topline"><div><p class="stat-label">Plan completion</p><p class="stat-value"><span id="completionRate">0</span><small>%</small></p></div><span class="completion-fraction" id="completionFraction">0 / 0</span></div><div class="progress-track" aria-hidden="true"><span id="completionBar"></span></div><p class="stat-caption" id="completionCaption">Assigned workouts this month</p></article>
+    </section>
+    <section class="tracker-layout">
+      <article class="panel calendar-panel">
+        <div class="panel-header calendar-header"><div><p class="section-kicker">SCHEDULE</p><h2 id="monthLabel">Month</h2></div><div class="month-controls"><button class="today-button" id="todayButton" type="button">Today</button><button class="icon-button" id="previousMonth" type="button" aria-label="Previous month"><svg class="icon icon-back"><use href="#icon-chevron"/></svg></button><button class="icon-button" id="nextMonth" type="button" aria-label="Next month"><svg class="icon"><use href="#icon-chevron"/></svg></button></div></div>
+        <div class="weekday-row" aria-hidden="true"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+        <div class="calendar-grid" id="calendarGrid" role="grid" aria-labelledby="monthLabel"></div>
+        <div class="calendar-legend" aria-label="Calendar legend"><span><i class="legend-dot complete">✓</i> Completed</span><span><i class="legend-dot planned"></i> Planned</span><span><i class="legend-dot rest"></i> Rest / no plan</span></div>
+      </article>
+      <aside class="panel day-panel" aria-labelledby="selectedDateLabel">
+        <div class="day-panel-top"><div><p class="section-kicker" id="selectedDateLabel">SELECTED DAY</p><h2 id="selectedDateTitle">Today</h2><p class="selected-full-date" id="selectedFullDate"></p></div><span class="status-badge rest" id="dayStatusBadge">Rest day</span></div>
+        <div id="dayContent" class="day-content"></div>
+        <div class="day-actions"><button class="button button-primary button-full" id="logSelectedButton" type="button"><svg class="icon"><use href="#icon-check"/></svg><span>Log workout</span></button><button class="button button-secondary button-full" id="editDayButton" type="button"><svg class="icon"><use href="#icon-edit"/></svg><span>Edit day’s plan</span></button></div>
+      </aside>
+    </section>
+    <section class="empty-plan-banner" id="planBanner"><div class="banner-icon"><svg class="icon"><use href="#icon-calendar"/></svg></div><div><h2>Make the plan yours.</h2><p>Import a PDF or paste your training split. You can also build any day manually.</p></div><button class="button button-secondary" id="bannerImportButton" type="button">Add your plan <span aria-hidden="true">→</span></button></section>
+  </main>
+  <footer class="site-footer"><p>Your data stays in this browser. Export regularly to keep a backup.</p><span>FORM / TRAIN WITH INTENT</span></footer>
+
+  <dialog class="modal import-modal" id="planImportDialog" aria-labelledby="importTitle">
+    <form id="planImportForm">
+      <div class="modal-header"><div><p class="section-kicker">BUILD YOUR SCHEDULE</p><h2 id="importTitle">Import a workout plan</h2><p>Upload a PDF or paste text. You can review and edit any day afterward.</p></div><button class="icon-button modal-close" type="button" data-close aria-label="Close importer"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <div class="modal-body">
+        <label class="upload-zone" id="uploadZone" for="pdfFileInput"><input id="pdfFileInput" type="file" accept="application/pdf,.pdf" hidden><span class="upload-icon"><svg class="icon"><use href="#icon-file"/></svg></span><span><strong id="uploadTitle">Choose a PDF</strong><small id="uploadSubtitle">or drop it here · up to 15 MB</small></span><span class="button button-secondary button-small">Browse</span></label>
+        <div class="source-divider"><span>OR PASTE YOUR PLAN</span></div>
+        <label class="field"><span>Workout plan text</span><textarea id="planText" rows="9" placeholder="Monday — Upper body&#10;Bench press | 4 | 8 | RPE 8&#10;Barbell row | 4 | 10&#10;&#10;Wednesday — Lower body&#10;Back squat | 5 | 5"></textarea><small>Use weekday headings, ISO dates (2026-12-06), or Day 1, Day 2… for a cycle.</small></label>
+        <div class="import-options">
+          <label class="field cycle-field"><span>Cycle start date <small>only for Day 1, Day 2… plans</small></span><input id="cycleStartDate" type="date"></label>
+          <label class="ai-toggle"><input id="useAiParser" type="checkbox"><span class="toggle-track" aria-hidden="true"></span><span><strong><svg class="icon"><use href="#icon-spark"/></svg> Parse with AI</strong><small>Uses the offline parser when no key is saved</small></span></label>
+        </div>
+        <details class="ai-settings" id="aiSettings"><summary>AI connection settings <span>Optional</span></summary><div class="ai-settings-body">
+          <div class="ai-provider-grid">
+            <label class="field"><span>Provider</span><select id="aiProvider"><option value="nvidia" selected>NVIDIA NIM</option><option value="gemini">Google Gemini</option></select></label>
+            <label class="field" id="geminiModelField" hidden><span>Model</span><select id="geminiModelSelect"><option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option><option value="gemini-3.8-flash">gemini-3.8-flash</option><option value="custom">Custom model…</option></select></label>
+          </div>
+          <label class="field" id="customGeminiModelField" hidden><span>Custom Gemini model</span><input id="customGeminiModelInput" type="text" placeholder="gemini-3.1-flash-lite" autocomplete="off" spellcheck="false"></label>
+          <div id="nvidiaSettings"><label class="field"><span>NVIDIA API key</span><input id="apiKeyInput" type="password" placeholder="nvapi-…" autocomplete="off" spellcheck="false"><small>Stored only in this browser’s localStorage and sent directly to NVIDIA. Anyone with this key may be able to use your account.</small></label><div class="endpoint-info"><span>Endpoint</span><code>integrate.api.nvidia.com/v1</code><span>Model</span><code>moonshotai/kimi-k3.1-pro</code></div></div>
+          <div id="geminiSettings" hidden><label class="field"><span>Gemini API key</span><input id="geminiApiKeyInput" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false"><small>Stored only in this browser’s localStorage and sent directly to Google. A fast Flash-Lite or Flash model is more than enough for parsing workout schedules.</small></label><div class="endpoint-info"><span>Endpoint</span><code>generativelanguage.googleapis.com/v1beta/openai</code></div></div>
+        </div></details>
+        <p class="form-status" id="importStatus" role="status" aria-live="polite"></p>
+      </div>
+      <div class="modal-footer"><p>Importing replaces your current plan, not your completed logs.</p><div><button class="button button-quiet" type="button" data-close>Cancel</button><button class="button button-primary" id="parsePlanButton" type="submit"><svg class="icon"><use href="#icon-spark"/></svg><span>Parse & import</span></button></div></div>
+    </form>
+  </dialog>
+
+  <dialog class="modal log-modal" id="logDialog" aria-labelledby="logTitle">
+    <form id="logForm">
+      <div class="modal-header"><div><p class="section-kicker">SESSION COMPLETE</p><h2 id="logTitle">Log your workout</h2><p id="logSubtitle">Small wins become lasting momentum.</p></div><button class="icon-button modal-close" type="button" data-close aria-label="Close workout log"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <div class="modal-body">
+        <label class="field"><span>Workout date</span><input id="logDate" type="date" required></label>
+        <fieldset class="duration-field"><legend>How long did you train?</legend><div class="duration-presets"><button type="button" data-minutes="30">30 <small>min</small></button><button type="button" data-minutes="45" class="active">45 <small>min</small></button><button type="button" data-minutes="60">60 <small>min</small></button><button type="button" data-minutes="90">90 <small>min</small></button></div><label class="field custom-duration"><span>Custom minutes</span><div><input id="durationInput" type="number" min="1" max="1440" step="1" value="45" required inputmode="numeric"><span>minutes</span></div></label></fieldset>
+        <label class="field"><span>Session notes <small>optional</small></span><textarea id="logNotes" rows="4" placeholder="How did it feel? Any wins, weights, or things to remember?"></textarea></label>
+      </div>
+      <div class="modal-footer"><button class="button button-danger" id="deleteLogButton" type="button">Remove log</button><div><button class="button button-quiet" type="button" data-close>Cancel</button><button class="button button-primary" type="submit"><svg class="icon"><use href="#icon-check"/></svg> Save workout</button></div></div>
+    </form>
+  </dialog>
+  <dialog class="modal edit-modal" id="editDayDialog" aria-labelledby="editDayTitle">
+    <form id="editDayForm">
+      <div class="modal-header"><div><p class="section-kicker">CUSTOMIZE YOUR PLAN</p><h2 id="editDayTitle">Edit this day</h2><p>Changes here apply only to the selected date.</p></div><button class="icon-button modal-close" type="button" data-close aria-label="Close day editor"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <div class="modal-body">
+        <div class="field-row"><label class="field"><span>Date</span><input id="editorDate" type="date" required></label><label class="field"><span>Workout title</span><input id="workoutTitle" type="text" maxlength="100" placeholder="Upper body strength" required></label></div>
+        <label class="field"><span>Focus <small>optional</small></span><input id="workoutFocus" type="text" maxlength="140" placeholder="Chest, back & shoulders"></label>
+        <label class="field"><span>Exercises <small>one per line</small></span><textarea id="exerciseInput" rows="8" placeholder="Bench press | 4 | 8 | 2 min rest&#10;Seated row | 3 | 10–12 | Controlled tempo&#10;Plank | 3 | 45 sec" required></textarea><small>Format: Exercise | sets | reps/duration | notes. Natural text like “Squats 4 × 8 @ 80kg” also works.</small></label>
+        <label class="field"><span>Plan notes <small>optional</small></span><textarea id="workoutNotes" rows="3" placeholder="Warm up thoroughly. Leave one rep in reserve."></textarea></label>
+      </div>
+      <div class="modal-footer"><button class="button button-danger" id="clearDayButton" type="button">Clear plan</button><div><button class="button button-quiet" type="button" data-close>Cancel</button><button class="button button-primary" type="submit">Save day</button></div></div>
+    </form>
+  </dialog>
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+  <noscript><div class="noscript">Form needs JavaScript enabled to manage your workout schedule.</div></noscript>
+</body>
+</html>
+
+
+
