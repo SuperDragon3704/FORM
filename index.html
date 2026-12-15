@@ -9,6 +9,8 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161a20'/%3E%3Cpath d='M9 24V15h4v9zm6 0V7h4v17zm6 0V11h4v13z' fill='%23e11d48'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="progression.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body class="intro-open">
@@ -36,18 +38,34 @@
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></symbol>
     <symbol id="icon-spark" viewBox="0 0 24 24"><path d="m12 3 1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5L12 3ZM19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="icon-dumbbell" viewBox="0 0 24 24"><path d="m6 7 11 11M3 10l3-3 4 4-3 3-4-4Zm10 4 4 4 3-3-4-4-3 3ZM2 5l3-3 2 2-3 3-2-2Zm17 15 2 2 3-3-2-2-3 3Z"/></symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14ZM4 19.5V5.5M8 7h8M8 11h6"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5Z"/></symbol>
+    <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="icon-cloud" viewBox="0 0 24 24"><path d="M17.5 19H6a4 4 0 0 1-.5-8 6.5 6.5 0 0 1 12.4-1.6A4.8 4.8 0 0 1 17.5 19Z"/></symbol>
   </svg>
   <header class="site-header">
-    <a class="brand" href="./" aria-label="Form home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>FORM<span class="brand-period">.</span></span></a>
-    <div class="header-actions">
-      <span class="local-status"><span></span> Saved on this device</span>
-      <button class="icon-button replay-intro" id="replayIntro" type="button" aria-label="Replay intro" title="Replay intro"><svg class="icon" viewBox="0 0 24 24"><path d="M4 4v6h6M5.5 15a7 7 0 1 0 .5-7L4 10"/></svg></button>
-      <button class="button button-quiet button-small" id="exportButton" type="button"><svg class="icon"><use href="#icon-download"/></svg><span>Export</span></button>
-      <button class="button button-quiet button-small" id="importDataButton" type="button"><svg class="icon"><use href="#icon-upload"/></svg><span>Restore</span></button>
-      <input id="dataFileInput" type="file" accept="application/json,.json" hidden>
+    <div class="header-main">
+      <a class="brand" href="./" aria-label="Form home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>FORM<span class="brand-period">.</span></span></a>
+      <div class="header-actions">
+        <span class="local-status" id="syncStatus" title="Your data is saved locally"><span></span><span id="syncStatusText">Saved on this device</span></span>
+        <button class="icon-button replay-intro" id="replayIntro" type="button" aria-label="Replay intro" title="Replay intro"><svg class="icon" viewBox="0 0 24 24"><path d="M4 4v6h6M5.5 15a7 7 0 1 0 .5-7L4 10"/></svg></button>
+        <button class="button button-quiet button-small data-action" id="exportButton" type="button"><svg class="icon"><use href="#icon-download"/></svg><span>Export</span></button>
+        <button class="button button-quiet button-small data-action" id="importDataButton" type="button"><svg class="icon"><use href="#icon-upload"/></svg><span>Restore</span></button>
+        <input id="dataFileInput" type="file" accept="application/json,.json" hidden>
+        <button class="button button-secondary button-small auth-button" id="authButton" type="button" title="Sign in or learn about cloud sync"><span class="auth-avatar" id="authAvatar"><svg class="icon"><use href="#icon-user"/></svg></span><span id="authButtonLabel">Sign In / Sync</span></button>
+      </div>
     </div>
+    <nav class="top-nav" aria-label="Main navigation">
+      <button class="nav-tab active" type="button" data-view="calendar" aria-current="page"><svg class="icon"><use href="#icon-calendar"/></svg><span>Calendar</span></button>
+      <button class="nav-tab" type="button" data-view="progression"><svg class="icon"><use href="#icon-dumbbell"/></svg><span>Workout &amp; Progression</span></button>
+      <button class="nav-tab" type="button" data-view="library"><svg class="icon"><use href="#icon-book"/></svg><span>Exercise Library</span></button>
+      <button class="nav-tab nav-start" id="startWorkoutButton" type="button"><svg class="icon"><use href="#icon-play"/></svg><span>Start Working Out</span></button>
+    </nav>
   </header>
   <main class="app-shell">
+    <div class="app-view" id="calendarView" data-view-panel="calendar">
     <section class="hero" aria-labelledby="pageTitle">
       <div><p class="eyebrow">YOUR TRAINING, IN RHYTHM</p><h1 id="pageTitle">Show up. <span>Keep the streak.</span></h1><p class="hero-copy">A simple place for your plan, your progress, and the work you put in.</p></div>
       <div class="hero-actions">
@@ -74,8 +92,30 @@
       </aside>
     </section>
     <section class="empty-plan-banner" id="planBanner"><div class="banner-icon"><svg class="icon"><use href="#icon-calendar"/></svg></div><div><h2>Make the plan yours.</h2><p>Import a PDF or paste your training split. You can also build any day manually.</p></div><button class="button button-secondary" id="bannerImportButton" type="button">Add your plan <span aria-hidden="true">→</span></button></section>
+    </div>
+
+    <div class="app-view" id="progressionView" data-view-panel="progression" hidden>
+      <section class="hero progression-hero" aria-labelledby="progressionTitle">
+        <div><p class="eyebrow">TRAIN. RECORD. PROGRESS.</p><h1 id="progressionTitle">Workout &amp; <span>Progression.</span></h1><p class="hero-copy">Your full plan, working weights, session trends, and evidence-based next steps.</p></div>
+        <div class="unit-toggle" role="group" aria-label="Weight unit"><button type="button" data-unit="lbs" class="active" aria-pressed="true">lbs</button><button type="button" data-unit="kg" aria-pressed="false">kg</button></div>
+      </section>
+      <section class="stats-grid progression-stats" aria-label="Training progression statistics">
+        <article class="stat-card"><div class="stat-icon"><svg class="icon"><use href="#icon-clock"/></svg></div><div><p class="stat-label">Average session</p><p class="stat-value"><span id="averageDuration">0</span> <small>min</small></p><p class="stat-caption">Across all completed checkmarks</p></div></article>
+        <article class="stat-card"><div class="stat-icon"><svg class="icon"><use href="#icon-dumbbell"/></svg></div><div><p class="stat-label">Total volume lifted</p><p class="stat-value"><span id="totalVolume">0</span> <small id="volumeUnit">lbs</small></p><p class="stat-caption">Actual logged sets × reps × load</p></div></article>
+        <article class="stat-card"><div class="stat-icon"><svg class="icon"><use href="#icon-check"/></svg></div><div><p class="stat-label">Completed sessions</p><p class="stat-value" id="progressionSessionCount">0</p><p class="stat-caption" id="progressionDataCaption">Add set results when logging workouts</p></div></article>
+      </section>
+      <div class="progression-note"><svg class="icon"><use href="#icon-info"/></svg><p>Double progression looks for the top of the target rep range on every working set in two consecutive logged sessions. Older checkmarks without set results remain valid workout logs, but do not trigger load recommendations.</p></div>
+      <section class="routine-list" id="routineList" aria-label="Workout routine breakdown"></section>
+      <section class="empty-view panel" id="progressionEmpty" hidden><div class="empty-view-icon"><svg class="icon"><use href="#icon-dumbbell"/></svg></div><h2>Your progression starts with a plan.</h2><p>Import your routine to see every exercise, working weight, and session trend here.</p><button class="button button-primary" id="progressionImportButton" type="button"><svg class="icon"><use href="#icon-upload"/></svg> Import workout plan</button></section>
+    </div>
+
+    <div class="app-view" id="libraryView" data-view-panel="library" hidden>
+      <section class="hero" aria-labelledby="libraryTitle"><div><p class="eyebrow">MOVEMENT, ORGANIZED</p><h1 id="libraryTitle">Exercise <span>Library.</span></h1><p class="hero-copy">A dedicated home for exercise instructions, substitutions, and movement history.</p></div></section>
+      <section class="empty-view panel library-placeholder"><div class="empty-view-icon"><svg class="icon"><use href="#icon-book"/></svg></div><p class="section-kicker">COMING IN STEP 2</p><h2>Your exercise library is ready to be wired.</h2><p>The navigation and view are in place. Your current plans and progression tools are available now.</p><button class="button button-secondary" type="button" data-go-progression>Open Workout &amp; Progression <span aria-hidden="true">→</span></button></section>
+    </div>
   </main>
-  <footer class="site-footer"><p>Your data stays in this browser. Export regularly to keep a backup.</p><span>FORM / TRAIN WITH INTENT</span></footer>
+  <section class="active-workout-capsule" id="activeWorkoutCapsule" aria-label="Active workout" hidden><span class="active-pulse" aria-hidden="true"></span><div><p>NOW TRAINING</p><strong id="activeWorkoutTitle">Workout</strong></div><time id="activeWorkoutTimer">00:00</time><button class="button button-primary button-small" id="finishActiveWorkout" type="button"><svg class="icon"><use href="#icon-check"/></svg> Finish &amp; log</button><button class="icon-button" id="closeActiveWorkout" type="button" aria-label="Close active workout"><svg class="icon"><use href="#icon-close"/></svg></button></section>
+  <footer class="site-footer"><p id="footerStorageText">Guest mode: your data stays in this browser. Export regularly to keep a backup.</p><span>FORM / TRAIN WITH INTENT</span></footer>
 
   <dialog class="modal import-modal" id="planImportDialog" aria-labelledby="importTitle">
     <form id="planImportForm">
@@ -109,6 +149,7 @@
       <div class="modal-body">
         <label class="field"><span>Workout date</span><input id="logDate" type="date" required></label>
         <fieldset class="duration-field"><legend>How long did you train?</legend><div class="duration-presets"><button type="button" data-minutes="30">30 <small>min</small></button><button type="button" data-minutes="45" class="active">45 <small>min</small></button><button type="button" data-minutes="60">60 <small>min</small></button><button type="button" data-minutes="90">90 <small>min</small></button></div><label class="field custom-duration"><span>Custom minutes</span><div><input id="durationInput" type="number" min="1" max="1440" step="1" value="45" required inputmode="numeric"><span>minutes</span></div></label></fieldset>
+        <div id="logExercises" class="log-exercises"></div>
         <label class="field"><span>Session notes <small>optional</small></span><textarea id="logNotes" rows="4" placeholder="How did it feel? Any wins, weights, or things to remember?"></textarea></label>
       </div>
       <div class="modal-footer"><button class="button button-danger" id="deleteLogButton" type="button">Remove log</button><div><button class="button button-quiet" type="button" data-close>Cancel</button><button class="button button-primary" type="submit"><svg class="icon"><use href="#icon-check"/></svg> Save workout</button></div></div>
@@ -126,6 +167,45 @@
       <div class="modal-footer"><button class="button button-danger" id="clearDayButton" type="button">Clear plan</button><div><button class="button button-quiet" type="button" data-close>Cancel</button><button class="button button-primary" type="submit">Save day</button></div></div>
     </form>
   </dialog>
+  <dialog class="modal auth-modal" id="authDialog" aria-labelledby="authTitle">
+    <div class="modal-header"><div><p class="section-kicker">YOUR TRAINING, ANYWHERE</p><h2 id="authTitle">Sign in &amp; sync</h2><p id="authSubtitle">Keep a local instant cache and a secure cloud copy.</p></div><button class="icon-button modal-close" type="button" data-close aria-label="Close sign in"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+    <div class="modal-body">
+      <section id="guestSetup" class="guest-setup">
+        <div class="guest-mode-badge"><span></span> Guest mode is active</div>
+        <h3>Everything works locally. Cloud sync is optional.</h3>
+        <p>To enable accounts, paste your Supabase project URL and public anon key into the config block at the top of <code>app.js</code>, then reload. Never use a service-role key in the browser.</p>
+        <ol class="setup-steps"><li>Create a project at <a href="https://supabase.com/dashboard" target="_blank" rel="noopener noreferrer">supabase.com/dashboard</a>.</li><li>Run the included <code>supabase-schema.sql</code> in Supabase’s SQL Editor to create <code>user_workouts</code> with row-level security.</li><li>Paste both values below into <code>app.js</code>. Enable email and any OAuth providers you want in Supabase Auth.</li></ol>
+        <pre class="config-example"><code>const SUPABASE_URL = 'https://YOUR_PROJECT.supabase.co';
+const SUPABASE_ANON_KEY = 'YOUR_PUBLIC_ANON_KEY';</code></pre>
+        <p class="setup-footnote" id="supabaseLoadNote">No keys are configured, so no account data leaves this device.</p>
+      </section>
+      <section id="signedOutAuth" hidden>
+        <form id="emailAuthForm">
+          <label class="field"><span>Email</span><input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+          <label class="field"><span>Password</span><input id="authPassword" type="password" autocomplete="current-password" placeholder="At least 6 characters" minlength="6" required></label>
+          <p class="form-status" id="authStatus" role="status" aria-live="polite"></p>
+          <div class="auth-email-actions"><button class="button button-primary" type="submit" id="emailSignInButton">Sign in with email</button><button class="button button-secondary" type="button" id="emailSignUpButton">Create account</button></div>
+        </form>
+        <div class="source-divider"><span>OR CONTINUE WITH</span></div>
+        <div class="oauth-grid">
+          <button class="oauth-button" type="button" data-provider="google"><span class="provider-letter">G</span> Google</button>
+          <button class="oauth-button" type="button" data-provider="azure"><span class="provider-letter">M</span> Microsoft</button>
+          <button class="oauth-button" type="button" data-provider="discord"><span class="provider-letter">D</span> Discord</button>
+          <button class="oauth-button" type="button" data-provider="github"><span class="provider-letter">GH</span> GitHub</button>
+          <button class="oauth-button" type="button" data-provider="apple"><span class="provider-letter">A</span> Apple</button>
+        </div>
+        <p class="oauth-note">Providers must be enabled in Supabase Auth. Add this app’s URL to the allowed redirect URLs.</p>
+      </section>
+      <section id="signedInAccount" class="signed-in-account" hidden>
+        <div class="account-avatar" id="accountAvatar"><svg class="icon"><use href="#icon-user"/></svg></div>
+        <h3 id="accountEmail">Signed in</h3><p>Your schedule, logs, working weights, and non-secret settings sync to your private <code>user_workouts</code> row.</p>
+        <div class="account-sync-status" id="accountSyncStatus">Cloud sync ready</div>
+        <div class="account-actions"><button class="button button-secondary" id="syncNowButton" type="button"><svg class="icon"><use href="#icon-cloud"/></svg> Sync now</button><button class="button button-danger" id="signOutButton" type="button">Sign out</button></div>
+        <small>AI API keys stay only in this browser and are never uploaded. Local data remains available if you sign out or go offline.</small>
+      </section>
+    </div>
+  </dialog>
+
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
   <noscript><div class="noscript">Form needs JavaScript enabled to manage your workout schedule.</div></noscript>
 </body>

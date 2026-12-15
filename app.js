@@ -1,26 +1,49 @@
 (() => {
   'use strict';
 
+  // Supabase cloud sync is optional. Paste your project URL and public anon key below,
+  // run supabase-schema.sql in the Supabase SQL Editor, then reload. Blank = guest mode.
+  const SUPABASE_URL = '';
+  const SUPABASE_ANON_KEY = '';
+
   const STORAGE_KEY = 'form-workout-tracker-v1';
   const API_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
   const AI_MODEL = 'moonshotai/kimi-k3.1-pro';
   const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
   const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
   const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const Progression = window.FormProgression;
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
   let state = loadState();
   let selectedDate = toISO(new Date());
   let viewDate = startOfMonth(fromISO(selectedDate));
+  let activeView = 'calendar';
   let toastTimer;
+  let supabaseClient = null;
+  let supabaseInitError = '';
+  let currentUser = null;
+  let syncTimer = null;
+  let syncInFlight = false;
+  let syncQueued = false;
+  let activeWorkout = null;
+  let activeWorkoutTimer = null;
 
   function emptySchedule() {
     return { weekdays: {}, dates: {}, cycle: null };
   }
 
   function defaultState() {
-    return { version: 1, schedule: emptySchedule(), logs: {}, settings: { useAI: false, apiKey: '', provider: 'nvidia', geminiApiKey: '', geminiModel: DEFAULT_GEMINI_MODEL } };
+    return {
+      version: 2,
+      updatedAt: null,
+      schedule: emptySchedule(),
+      logs: {},
+      weights: {},
+      weightHistory: [],
+      settings: { useAI: false, apiKey: '', provider: 'nvidia', geminiApiKey: '', geminiModel: DEFAULT_GEMINI_MODEL, weightUnit: 'lbs' }
+    };
   }
 
   function cleanText(value, maxLength = 5000) {
@@ -97,21 +120,59 @@
     return schedule;
   }
 
+  function sanitizePerformance(rawExercises) {
+    if (!Array.isArray(rawExercises)) return [];
+    return rawExercises.slice(0, 100).map((exercise) => {
+      const name = cleanText(exercise?.name, 160);
+      if (!name) return null;
+      return {
+        name,
+        sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 100).map((set) => {
+          const reps = set?.reps === null || set?.reps === '' || !Number.isFinite(Number(set?.reps)) ? null : Math.max(0, Math.min(10000, Number(set.reps)));
+          const weight = set?.weight === null || set?.weight === '' || !Number.isFinite(Number(set?.weight)) ? null : Math.max(0, Math.min(10000, Number(set.weight)));
+          return { reps, weight, unit: set?.unit === 'kg' ? 'kg' : 'lbs' };
+        })
+      };
+    }).filter(Boolean);
+  }
+
   function sanitizeState(raw) {
     const clean = defaultState();
     if (!raw || typeof raw !== 'object') return clean;
+    clean.updatedAt = cleanText(raw.updatedAt, 50) || null;
     clean.schedule = normalizeSchedule(raw.schedule);
     Object.entries(raw.logs || {}).forEach(([date, log]) => {
       const duration = Number(log?.duration);
       if (isISO(date) && log && Number.isFinite(duration) && duration > 0 && duration <= 1440) {
-        clean.logs[date] = { duration: Math.round(duration), notes: cleanText(log.notes, 3000), completedAt: cleanText(log.completedAt, 50) || new Date().toISOString() };
+        clean.logs[date] = {
+          duration: Math.round(duration),
+          notes: cleanText(log.notes, 3000),
+          completedAt: cleanText(log.completedAt, 50) || new Date().toISOString(),
+          routineKey: cleanText(log.routineKey, 180),
+          routineTitle: cleanText(log.routineTitle, 100),
+          exercises: sanitizePerformance(log.exercises)
+        };
       }
     });
+    Object.entries(raw.weights || {}).forEach(([key, record]) => {
+      const value = Number(record?.value);
+      const cleanKey = Progression.exerciseKey(key);
+      if (cleanKey && record?.value !== null && record?.value !== '' && Number.isFinite(value) && value >= 0 && value <= 10000) {
+        clean.weights[cleanKey] = { name: cleanText(record.name, 160), value, unit: record.unit === 'kg' ? 'kg' : 'lbs', updatedAt: cleanText(record.updatedAt, 50) };
+      }
+    });
+    clean.weightHistory = (Array.isArray(raw.weightHistory) ? raw.weightHistory : []).slice(-5000).map((record) => {
+      const weight = Number(record?.weight);
+      const key = Progression.exerciseKey(record?.exerciseKey || record?.name);
+      if (!key || record?.weight === null || record?.weight === '' || !Number.isFinite(weight) || weight < 0 || weight > 10000) return null;
+      return { exerciseKey: key, name: cleanText(record.name, 160), date: cleanText(record.date, 50), weight, unit: record.unit === 'kg' ? 'kg' : 'lbs', source: record.source === 'working' ? 'working' : 'session' };
+    }).filter(Boolean);
     clean.settings.useAI = Boolean(raw.settings?.useAI);
     clean.settings.apiKey = cleanText(raw.settings?.apiKey, 500);
     clean.settings.provider = raw.settings?.provider === 'gemini' ? 'gemini' : 'nvidia';
     clean.settings.geminiApiKey = cleanText(raw.settings?.geminiApiKey, 500);
     clean.settings.geminiModel = cleanText(raw.settings?.geminiModel, 120) || DEFAULT_GEMINI_MODEL;
+    clean.settings.weightUnit = raw.settings?.weightUnit === 'kg' ? 'kg' : 'lbs';
     return clean;
   }
 
@@ -125,9 +186,11 @@
     }
   }
 
-  function saveState() {
+  function saveState({ cloud = true, touch = true } = {}) {
     try {
+      if (touch) state.updatedAt = new Date().toISOString();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (cloud) queueCloudSync();
       return true;
     } catch (error) {
       showToast('Storage is full or unavailable. Export your data and try again.', true);
@@ -176,6 +239,7 @@
     renderCalendar();
     renderDayPanel();
     renderStats();
+    renderProgression();
     $('#planBanner').classList.toggle('hidden', hasSchedule());
   }
 
@@ -292,6 +356,269 @@
     $('#completionCaption').textContent = assigned ? `${assigned - completedAssigned} planned ${assigned - completedAssigned === 1 ? 'session' : 'sessions'} remaining` : 'No assigned workouts this month';
   }
 
+  function createProgressionBadge(recommendation) {
+    if (!recommendation) return null;
+    const badge = makeElement('div', 'overload-badge');
+    badge.append(icon('spark'));
+    const copy = makeElement('span');
+    const amount = `+${formatWeight(recommendation.increase.min)}–${formatWeight(recommendation.increase.max)} ${recommendation.unit}`;
+    copy.append(makeElement('strong', '', `Increase load ${amount}`));
+    const target = recommendation.baseWeight === null ? 'Two sessions at the top of your rep range' : `Try ${formatWeight(recommendation.suggestedMin)}–${formatWeight(recommendation.suggestedMax)} ${recommendation.unit} next session`;
+    copy.append(makeElement('small', '', target));
+    const rationale = 'ACSM/NSCA-style double progression (the 2-for-2 approach): when every working set reaches the top of the planned rep range in two consecutive sessions, a small load increase can provide a new stimulus while keeping technique and recovery in view. General education, not medical advice; use the lower increase if form or recovery is uncertain.';
+    const info = makeElement('button', 'tooltip-button');
+    info.type = 'button';
+    info.dataset.tooltip = rationale;
+    info.setAttribute('aria-label', rationale);
+    info.append(icon('info'));
+    badge.append(copy, info);
+    return badge;
+  }
+
+  function renderProgression() {
+    const unit = state.settings.weightUnit;
+    const allLogs = Object.values(state.logs);
+    const average = Progression.averageDuration(allLogs);
+    const volume = allLogs.reduce((total, log) => total + Progression.sessionVolume(log, unit), 0);
+    const performanceCount = allLogs.filter((log) => (log.exercises || []).some((exercise) => (exercise.sets || []).some((set) => set.reps !== null))).length;
+    $('#averageDuration').textContent = average ? String(Math.round(average)) : '0';
+    $('#totalVolume').textContent = formatVolume(volume);
+    $('#volumeUnit').textContent = unit;
+    $('#progressionSessionCount').textContent = String(allLogs.length);
+    $('#progressionDataCaption').textContent = performanceCount ? `${performanceCount} ${performanceCount === 1 ? 'session includes' : 'sessions include'} set results` : 'Add set results when logging workouts';
+    $$('[data-unit]').forEach((button) => {
+      const selected = button.dataset.unit === unit;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    const routines = routineEntries();
+    const list = $('#routineList');
+    list.replaceChildren();
+    $('#progressionEmpty').hidden = routines.length > 0;
+    routines.forEach((routine) => {
+      const logs = logsForRoutine(routine.key);
+      const routineAverage = Progression.averageDuration(logs);
+      const routineVolume = logs.reduce((total, log) => total + Progression.sessionVolume(log, unit), 0);
+      const card = makeElement('article', 'routine-card panel');
+      const header = makeElement('header', 'routine-card-header');
+      const heading = makeElement('div', 'routine-heading');
+      heading.append(makeElement('p', 'section-kicker', routine.label), makeElement('h2', '', routine.title));
+      if (routine.focus) heading.append(makeElement('p', 'routine-focus', routine.focus));
+      const metrics = makeElement('div', 'routine-metrics');
+      const durationMetric = makeElement('div', 'routine-metric');
+      durationMetric.append(makeElement('span', '', 'Avg. duration'), makeElement('strong', '', logs.length ? `${Math.round(routineAverage)} min` : '—'), makeElement('small', '', `${logs.length} completed`));
+      const volumeMetric = makeElement('div', 'routine-metric');
+      volumeMetric.append(makeElement('span', '', 'Total volume'), makeElement('strong', '', `${formatVolume(routineVolume)} ${unit}`), makeElement('small', '', 'Logged working sets'));
+      metrics.append(durationMetric, volumeMetric);
+      header.append(heading, metrics);
+      card.append(header);
+      const exercises = makeElement('div', 'progression-exercises');
+      if (routine.exercises.length) routine.exercises.forEach((exercise) => exercises.append(createProgressionExercise(exercise)));
+      else exercises.append(makeElement('p', 'history-empty', 'No exercises listed for this routine. Edit the day in Calendar to add them.'));
+      card.append(exercises);
+      if (routine.notes) card.append(makeElement('p', 'routine-notes', routine.notes));
+      list.append(card);
+    });
+  }
+
+  function saveWorkingWeight(input) {
+    const key = input.dataset.weightKey;
+    if (!key) return;
+    const raw = input.value.trim();
+    if (raw === '') {
+      delete state.weights[key];
+    } else {
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value < 0 || value > 10000) {
+        showToast('Enter a working weight from 0 to 10,000.', true);
+        renderProgression();
+        return;
+      }
+      const unit = state.settings.weightUnit;
+      const previous = currentWeight(key, unit);
+      state.weights[key] = { name: cleanText(input.dataset.exerciseName, 160), value, unit, updatedAt: new Date().toISOString() };
+      if (previous === null || Math.abs(previous - value) > 0.0001) {
+        state.weightHistory.push({ exerciseKey: key, name: cleanText(input.dataset.exerciseName, 160), date: new Date().toISOString(), weight: value, unit, source: 'working' });
+        state.weightHistory = state.weightHistory.slice(-5000);
+      }
+    }
+    if (!saveState()) return;
+    renderProgression();
+    showToast(raw === '' ? 'Working weight cleared. History was kept.' : 'Working weight saved.');
+  }
+
+  function createWeightHistory(exercise, key) {
+    const unit = state.settings.weightUnit;
+    const history = weightHistoryFor(key);
+    const details = makeElement('details', 'weight-history');
+    details.append(makeElement('summary', '', `Weight history${history.length ? ` · ${history.length}` : ''}`));
+    if (!history.length) {
+      details.append(makeElement('p', 'history-empty', 'Save a working weight or log this exercise to begin its history.'));
+      return details;
+    }
+    if (history.length > 1) details.append(createWeightChart(history, unit));
+    const list = makeElement('ol', 'weight-history-list');
+    history.slice(-6).reverse().forEach((record) => {
+      const item = makeElement('li');
+      const parsedDate = new Date(record.date);
+      const dateLabel = Number.isNaN(parsedDate.getTime()) ? 'Saved entry' : parsedDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      item.append(makeElement('span', '', dateLabel), makeElement('strong', '', `${formatWeight(Progression.convertWeight(record.weight, record.unit, unit))} ${unit}`), makeElement('small', '', record.source === 'working' ? 'Working weight' : 'Logged session'));
+      list.append(item);
+    });
+    details.append(list);
+    return details;
+  }
+
+  function createProgressionExercise(exercise) {
+    const key = Progression.exerciseKey(exercise.name);
+    const unit = state.settings.weightUnit;
+    const container = makeElement('article', 'progression-exercise');
+    const main = makeElement('div', 'progression-exercise-main');
+    const index = makeElement('span', 'exercise-number');
+    index.append(icon('dumbbell'));
+    const identity = makeElement('div', 'progression-exercise-name');
+    identity.append(makeElement('h4', '', exercise.name));
+    const prescription = `${exercise.sets || '—'} sets · ${exercise.reps || '—'} reps`;
+    identity.append(makeElement('p', '', prescription));
+    if (exercise.details) identity.append(makeElement('small', '', exercise.details));
+    const weightLabel = makeElement('label', 'working-weight');
+    weightLabel.append(makeElement('span', '', 'Working weight'));
+    const inputWrap = makeElement('div', 'working-weight-input');
+    const input = makeElement('input');
+    input.type = 'number';
+    input.min = '0';
+    input.max = '10000';
+    input.step = unit === 'kg' ? '0.25' : '0.5';
+    input.inputMode = 'decimal';
+    input.dataset.weightKey = key;
+    input.dataset.exerciseName = exercise.name;
+    input.setAttribute('aria-label', `${exercise.name} working weight in ${unit}`);
+    const weight = currentWeight(key, unit);
+    input.value = weight === null ? '' : formatWeight(weight);
+    input.placeholder = '—';
+    inputWrap.append(input, makeElement('span', '', unit));
+    weightLabel.append(inputWrap);
+    main.append(index, identity, weightLabel);
+    container.append(main);
+    const recommendation = Progression.doubleProgression(state.logs, exercise, unit, weight);
+    const badge = createProgressionBadge(recommendation);
+    if (badge) container.append(badge);
+    container.append(createWeightHistory(exercise, key));
+    return container;
+  }
+
+  function createWeightChart(records, displayUnit) {
+    const values = records.map((record) => Progression.convertWeight(record.weight, record.unit, displayUnit));
+    const namespace = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(namespace, 'svg');
+    svg.setAttribute('class', 'weight-chart');
+    svg.setAttribute('viewBox', '0 0 320 84');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', `Weight history from ${formatWeight(Math.min(...values))} to ${formatWeight(Math.max(...values))} ${displayUnit}`);
+    if (values.length < 2) return svg;
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const padding = Math.max((max - min) * 0.15, 1);
+    const low = min - padding;
+    const high = max + padding;
+    const points = values.map((value, index) => ({
+      x: 16 + (index / (values.length - 1)) * 288,
+      y: 12 + (1 - (value - low) / (high - low)) * 56,
+      value
+    }));
+    const line = document.createElementNS(namespace, 'polyline');
+    line.setAttribute('points', points.map((point) => `${point.x},${point.y}`).join(' '));
+    line.setAttribute('class', 'weight-chart-line');
+    svg.append(line);
+    points.forEach((point) => {
+      const circle = document.createElementNS(namespace, 'circle');
+      circle.setAttribute('cx', point.x);
+      circle.setAttribute('cy', point.y);
+      circle.setAttribute('r', '3');
+      circle.setAttribute('class', 'weight-chart-point');
+      const title = document.createElementNS(namespace, 'title');
+      title.textContent = `${formatWeight(point.value)} ${displayUnit}`;
+      circle.append(title);
+      svg.append(circle);
+    });
+    return svg;
+  }
+
+  function routineDescriptor(iso, workout = workoutForDate(iso)) {
+    if (!workout) return { key: `extra:${fromISO(iso).getDay()}`, label: `${WEEKDAYS[fromISO(iso).getDay()][0].toUpperCase()}${WEEKDAYS[fromISO(iso).getDay()].slice(1)} · Extra session`, title: 'Extra session', exercises: [] };
+    if (Object.prototype.hasOwnProperty.call(state.schedule.dates, iso)) {
+      return { key: `date:${iso}`, label: fromISO(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }), title: workout.title, exercises: workout.exercises, focus: workout.focus, notes: workout.notes };
+    }
+    if (state.schedule.cycle?.days.length) {
+      const elapsed = Math.round((fromISO(iso) - fromISO(state.schedule.cycle.anchorDate)) / 86400000);
+      const index = ((elapsed % state.schedule.cycle.days.length) + state.schedule.cycle.days.length) % state.schedule.cycle.days.length;
+      return { key: `cycle:${index}`, label: `Cycle day ${index + 1}`, title: workout.title, exercises: workout.exercises, focus: workout.focus, notes: workout.notes };
+    }
+    const day = fromISO(iso).getDay();
+    return { key: `weekday:${day}`, label: `Every ${WEEKDAYS[day][0].toUpperCase()}${WEEKDAYS[day].slice(1)}`, title: workout.title, exercises: workout.exercises, focus: workout.focus, notes: workout.notes };
+  }
+
+  function routineEntries() {
+    const routines = [];
+    [1, 2, 3, 4, 5, 6, 0].forEach((day) => {
+      const workout = state.schedule.weekdays[String(day)];
+      if (workout) routines.push({ key: `weekday:${day}`, label: `Every ${WEEKDAYS[day][0].toUpperCase()}${WEEKDAYS[day].slice(1)}`, title: workout.title, exercises: workout.exercises, focus: workout.focus, notes: workout.notes });
+    });
+    state.schedule.cycle?.days.forEach((workout, index) => {
+      if (workout) routines.push({ key: `cycle:${index}`, label: `Cycle day ${index + 1}`, title: workout.title, exercises: workout.exercises, focus: workout.focus, notes: workout.notes });
+    });
+    Object.keys(state.schedule.dates).sort().forEach((iso) => {
+      const workout = state.schedule.dates[iso];
+      if (workout) routines.push(routineDescriptor(iso, workout));
+    });
+    return routines;
+  }
+
+  function logsForRoutine(key) {
+    return Object.entries(state.logs).filter(([iso, log]) => (log.routineKey || routineDescriptor(iso).key) === key).map(([, log]) => log);
+  }
+
+  function currentWeight(key, displayUnit = state.settings.weightUnit) {
+    const record = state.weights[key];
+    return record ? Progression.convertWeight(record.value, record.unit, displayUnit) : null;
+  }
+
+  function weightHistoryFor(key) {
+    const records = state.weightHistory.filter((record) => record.exerciseKey === key).map((record) => ({ ...record }));
+    Object.entries(state.logs).forEach(([date, log]) => {
+      (log.exercises || []).filter((exercise) => Progression.exerciseKey(exercise.name) === key).forEach((exercise) => {
+        const weights = (exercise.sets || []).filter((set) => set.weight !== null && set.weight !== '' && Number.isFinite(Number(set.weight))).map((set) => ({ weight: Number(set.weight), unit: set.unit }));
+        if (weights.length) {
+          const heaviest = weights.reduce((max, record) => Progression.convertWeight(record.weight, record.unit, 'kg') > Progression.convertWeight(max.weight, max.unit, 'kg') ? record : max, weights[0]);
+          records.push({ exerciseKey: key, name: exercise.name, date: `${date}T12:00:00.000Z`, weight: heaviest.weight, unit: heaviest.unit, source: 'session' });
+        }
+      });
+    });
+    return records.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }
+
+  function formatWeight(value) {
+    return Number.isFinite(value) ? String(Math.round((value + Number.EPSILON) * 100) / 100) : '—';
+  }
+
+  function formatVolume(value) {
+    return Math.round(value).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  }
+
+  function switchView(view) {
+    if (!['calendar', 'progression', 'library'].includes(view)) return;
+    activeView = view;
+    $$('[data-view-panel]').forEach((panel) => { panel.hidden = panel.dataset.viewPanel !== view; });
+    $$('.nav-tab[data-view]').forEach((button) => {
+      const selected = button.dataset.view === view;
+      button.classList.toggle('active', selected);
+      if (selected) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+    if (view === 'progression') renderProgression();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function selectDate(iso) {
     if (!isISO(iso)) return;
     selectedDate = iso;
@@ -314,6 +641,82 @@
     $$('.duration-presets button').forEach((button) => button.classList.toggle('active', Number(button.dataset.minutes) === duration));
   }
 
+  function renderLogExerciseInputs(workout, log) {
+    const container = $('#logExercises');
+    container.replaceChildren();
+    if (!workout?.exercises.length) return;
+    const heading = makeElement('div', 'log-exercises-heading');
+    const headingCopy = makeElement('div');
+    headingCopy.append(makeElement('h3', '', 'Set results'), makeElement('p', '', 'Optional, but required for load recommendations and volume.'));
+    heading.append(headingCopy, makeElement('span', 'unit-pill', state.settings.weightUnit));
+    container.append(heading);
+    workout.exercises.forEach((exercise, exerciseIndex) => {
+      const section = makeElement('section', 'log-exercise-performance');
+      section.dataset.exerciseIndex = String(exerciseIndex);
+      const title = makeElement('div', 'log-exercise-title');
+      title.append(makeElement('strong', '', exercise.name), makeElement('span', '', `${exercise.sets || '—'} × ${exercise.reps || '—'}`));
+      section.append(title);
+      if (/\b(?:sec(?:ond)?s?|min(?:ute)?s?)\b/i.test(exercise.reps)) {
+        section.append(makeElement('p', 'timed-exercise-note', 'Timed exercise — no rep-based progression or volume calculated.'));
+        container.append(section);
+        return;
+      }
+      const existing = (log?.exercises || []).find((entry) => Progression.exerciseKey(entry.name) === Progression.exerciseKey(exercise.name));
+      const setCount = Progression.parseSetCount(exercise.sets) || existing?.sets.length || 1;
+      const labels = makeElement('div', 'set-input-labels');
+      labels.append(makeElement('span'), makeElement('span', '', 'Actual reps'), makeElement('span', '', `Weight (${state.settings.weightUnit})`));
+      section.append(labels);
+      for (let setIndex = 0; setIndex < setCount; setIndex += 1) {
+        const savedSet = existing?.sets[setIndex];
+        const row = makeElement('div', 'set-input-row');
+        row.append(makeElement('span', 'set-number', `Set ${setIndex + 1}`));
+        const reps = makeElement('input');
+        reps.type = 'number';
+        reps.min = '0';
+        reps.max = '10000';
+        reps.step = '1';
+        reps.inputMode = 'numeric';
+        reps.className = 'log-reps-input';
+        reps.placeholder = '—';
+        reps.setAttribute('aria-label', `${exercise.name}, set ${setIndex + 1}, actual reps`);
+        reps.value = savedSet?.reps ?? '';
+        const weight = makeElement('input');
+        weight.type = 'number';
+        weight.min = '0';
+        weight.max = '10000';
+        weight.step = state.settings.weightUnit === 'kg' ? '0.25' : '0.5';
+        weight.inputMode = 'decimal';
+        weight.className = 'log-weight-input';
+        weight.placeholder = '0';
+        weight.setAttribute('aria-label', `${exercise.name}, set ${setIndex + 1}, weight in ${state.settings.weightUnit}`);
+        const defaultWeight = currentWeight(Progression.exerciseKey(exercise.name));
+        weight.value = savedSet?.weight !== null && savedSet?.weight !== undefined ? formatWeight(Progression.convertWeight(savedSet.weight, savedSet.unit, state.settings.weightUnit)) : defaultWeight === null ? '' : formatWeight(defaultWeight);
+        row.append(reps, weight);
+        section.append(row);
+      }
+      container.append(section);
+    });
+  }
+
+  function collectLogExercises(workout) {
+    if (!workout) return [];
+    return $$('.log-exercise-performance', $('#logExercises')).map((section) => {
+      const exercise = workout.exercises[Number(section.dataset.exerciseIndex)];
+      const rows = $$('.set-input-row', section);
+      const hasActualReps = rows.some((row) => $('.log-reps-input', row).value.trim() !== '');
+      return {
+        name: exercise.name,
+        sets: rows.map((row) => {
+          const repsValue = $('.log-reps-input', row).value.trim();
+          const weightValue = $('.log-weight-input', row).value.trim();
+          const reps = repsValue === '' || !Number.isFinite(Number(repsValue)) ? null : Math.max(0, Math.min(10000, Number(repsValue)));
+          const weight = !hasActualReps || weightValue === '' || !Number.isFinite(Number(weightValue)) ? null : Math.max(0, Math.min(10000, Number(weightValue)));
+          return { reps, weight, unit: state.settings.weightUnit };
+        })
+      };
+    });
+  }
+
   function fillLogForm(iso) {
     const log = state.logs[iso];
     $('#logDate').value = iso;
@@ -323,6 +726,7 @@
     $('#logTitle').textContent = log ? 'Edit your workout log' : 'Log your workout';
     const workout = workoutForDate(iso);
     $('#logSubtitle').textContent = workout ? workout.title : 'Small wins become lasting momentum.';
+    renderLogExerciseInputs(workout, log);
     updateDurationPresets();
   }
 
@@ -406,11 +810,23 @@
       showToast('Enter a valid date and a whole-number duration from 1 to 1440.', true);
       return;
     }
+    const workout = workoutForDate(iso);
+    const routine = routineDescriptor(iso, workout);
+    const exercises = collectLogExercises(workout);
     state.logs[iso] = {
       duration,
       notes: cleanText($('#logNotes').value, 3000),
-      completedAt: state.logs[iso]?.completedAt || new Date().toISOString()
+      completedAt: state.logs[iso]?.completedAt || new Date().toISOString(),
+      routineKey: routine.key,
+      routineTitle: routine.title,
+      exercises
     };
+    exercises.forEach((exercise) => {
+      const completedWeights = exercise.sets.filter((set) => set.reps !== null && set.weight !== null);
+      if (!completedWeights.length) return;
+      const latest = completedWeights[completedWeights.length - 1];
+      state.weights[Progression.exerciseKey(exercise.name)] = { name: exercise.name, value: latest.weight, unit: latest.unit, updatedAt: new Date().toISOString() };
+    });
     if (!saveState()) return;
     $('#logDialog').close();
     selectDate(iso);
@@ -711,11 +1127,226 @@
     }
   }
 
+  async function pullCloudState() {
+    if (!supabaseClient || !currentUser) return;
+    const userId = currentUser.id;
+    setSyncStatus('syncing', 'Checking cloud…');
+    try {
+      const { data, error } = await supabaseClient.from('user_workouts').select('data,updated_at').eq('user_id', userId).maybeSingle();
+      if (error) throw error;
+      if (currentUser?.id !== userId) return;
+      if (!data) { await syncNow(); return; }
+      const remoteTime = Date.parse(data.updated_at) || 0;
+      const localTime = Date.parse(state.updatedAt) || 0;
+      if (remoteTime > localTime) {
+        const localSecrets = { apiKey: state.settings.apiKey, geminiApiKey: state.settings.geminiApiKey };
+        state = sanitizeState(data.data);
+        state.settings.apiKey = localSecrets.apiKey;
+        state.settings.geminiApiKey = localSecrets.geminiApiKey;
+        state.updatedAt = data.updated_at;
+        saveState({ cloud: false, touch: false });
+        render();
+        setSyncStatus('synced', 'Synced from cloud');
+        showToast('Your newer cloud data was restored. Local API keys were kept.');
+      } else if (localTime > remoteTime) {
+        await syncNow();
+      } else {
+        setSyncStatus('synced', 'Synced to cloud');
+      }
+    } catch (error) {
+      console.error('Cloud restore failed:', error);
+      setSyncStatus('sync-error', 'Local cache · cloud unavailable');
+      showToast(`Could not load cloud data. Local guest mode remains available. ${error.message || ''}`, true);
+    }
+  }
+
+  async function setupSupabase() {
+    if (!SUPABASE_URL.trim() || !SUPABASE_ANON_KEY.trim()) {
+      renderAuthState();
+      return;
+    }
+    try {
+      if (!window.supabase?.createClient) throw new Error('The Supabase CDN could not load. Check your connection; local mode is still fully available.');
+      supabaseClient = window.supabase.createClient(SUPABASE_URL.trim(), SUPABASE_ANON_KEY.trim(), {
+        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+      });
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (error) throw error;
+      currentUser = data.session?.user || null;
+      renderAuthState();
+      if (currentUser) await pullCloudState();
+      supabaseClient.auth.onAuthStateChange((event, session) => {
+        setTimeout(async () => {
+          const previousId = currentUser?.id;
+          currentUser = session?.user || null;
+          renderAuthState();
+          if (currentUser && (event === 'SIGNED_IN' || currentUser.id !== previousId)) {
+            $('#authDialog').close();
+            showToast('Signed in. Checking your cloud data…');
+            await pullCloudState();
+          }
+          if (event === 'SIGNED_OUT') {
+            clearTimeout(syncTimer);
+            setSyncStatus('', 'Saved on this device');
+          }
+        }, 0);
+      });
+    } catch (error) {
+      console.error('Supabase initialization failed:', error);
+      supabaseClient = null;
+      currentUser = null;
+      supabaseInitError = `${error.message || 'Supabase could not initialize.'} Your local data has not been changed.`;
+      renderAuthState();
+    }
+  }
+
+  function setAuthStatus(message, type = 'info') {
+    const status = $('#authStatus');
+    status.textContent = message;
+    status.className = `form-status ${type}`;
+  }
+
+  async function handleEmailAuth(signUp = false) {
+    if (!supabaseClient) return;
+    const form = $('#emailAuthForm');
+    if (!form.reportValidity()) return;
+    const email = $('#authEmail').value.trim();
+    const password = $('#authPassword').value;
+    const buttons = [$('#emailSignInButton'), $('#emailSignUpButton')];
+    buttons.forEach((button) => { button.disabled = true; });
+    setAuthStatus(signUp ? 'Creating your account…' : 'Signing in…');
+    try {
+      const { data, error } = signUp
+        ? await supabaseClient.auth.signUp({ email, password })
+        : await supabaseClient.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      if (signUp && !data.session) setAuthStatus('Account created. Check your email to confirm it, then sign in.', 'success');
+      else setAuthStatus('Signed in. Preparing your cloud sync…', 'success');
+      $('#authPassword').value = '';
+    } catch (error) {
+      setAuthStatus(error.message || 'Authentication failed. Please try again.', 'error');
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  }
+
+  async function handleOAuth(provider) {
+    if (!supabaseClient) return;
+    if (!['http:', 'https:'].includes(window.location.protocol)) {
+      setAuthStatus('OAuth needs an http(s) app URL. Serve this folder locally, then add that URL to Supabase Auth’s allowed redirects.', 'error');
+      return;
+    }
+    setAuthStatus(`Opening ${provider === 'azure' ? 'Microsoft' : provider} sign in…`);
+    const { error } = await supabaseClient.auth.signInWithOAuth({ provider, options: { redirectTo: window.location.href.split('#')[0] } });
+    if (error) setAuthStatus(`${error.message} Check that this provider is enabled in Supabase Auth.`, 'error');
+  }
+
+  async function signOut() {
+    if (!supabaseClient) return;
+    $('#signOutButton').disabled = true;
+    const { error } = await supabaseClient.auth.signOut();
+    $('#signOutButton').disabled = false;
+    if (error) { showToast(error.message, true); return; }
+    currentUser = null;
+    renderAuthState();
+    $('#authDialog').close();
+    showToast('Signed out. Your local training data is still here.');
+  }
+
+  function cloudData() {
+    const data = sanitizeState(state);
+    data.settings.apiKey = '';
+    data.settings.geminiApiKey = '';
+    return data;
+  }
+
+  function setSyncStatus(status, message) {
+    const indicator = $('#syncStatus');
+    indicator.className = `local-status ${status}`;
+    $('#syncStatusText').textContent = message;
+    indicator.title = currentUser ? `${message}. Local changes remain available offline.` : 'Guest mode: your data is saved locally';
+    if (currentUser) $('#accountSyncStatus').textContent = message;
+  }
+
+  function renderAvatar(container, user, fallbackIcon = true) {
+    container.replaceChildren();
+    const source = user?.user_metadata?.avatar_url || user?.user_metadata?.picture;
+    let safeSource = '';
+    try {
+      const url = new URL(source);
+      if (['https:', 'http:'].includes(url.protocol)) safeSource = url.href;
+    } catch { /* Use the initials/icon fallback. */ }
+    if (safeSource) {
+      const image = document.createElement('img');
+      image.src = safeSource;
+      image.alt = '';
+      image.referrerPolicy = 'no-referrer';
+      image.addEventListener('error', () => { image.remove(); if (fallbackIcon) container.append(icon('user')); }, { once: true });
+      container.append(image);
+    } else if (fallbackIcon) container.append(icon('user'));
+  }
+
+  function renderAuthState() {
+    const configured = Boolean(supabaseClient);
+    $('#guestSetup').hidden = configured || Boolean(currentUser);
+    $('#signedOutAuth').hidden = !configured || Boolean(currentUser);
+    $('#signedInAccount').hidden = !currentUser;
+    $('#authTitle').textContent = currentUser ? 'Your synced account' : configured ? 'Sign in & sync' : 'Local guest mode';
+    $('#authSubtitle').textContent = currentUser ? 'Your training is cached locally and backed up to Supabase.' : 'Keep a local instant cache and an optional secure cloud copy.';
+    $('#authButtonLabel').textContent = currentUser ? (currentUser.email || 'Synced account') : 'Sign In / Sync';
+    $('#authButton').title = currentUser ? 'Manage account and cloud sync' : configured ? 'Sign in and sync your training' : 'Guest mode — open Supabase setup instructions';
+    $('#authAvatar').classList.toggle('signed-in', Boolean(currentUser));
+    renderAvatar($('#authAvatar'), currentUser);
+    if (currentUser) {
+      $('#accountEmail').textContent = currentUser.email || 'Signed in';
+      renderAvatar($('#accountAvatar'), currentUser);
+      $('#footerStorageText').textContent = 'Signed in: local cache active, with private Supabase cloud sync. AI API keys stay on this device.';
+    } else {
+      $('#footerStorageText').textContent = 'Guest mode: your data stays in this browser. Export regularly to keep a backup.';
+      setSyncStatus('', supabaseInitError ? 'Local mode · Supabase unavailable' : 'Saved on this device');
+    }
+    if (!configured && supabaseInitError) $('#supabaseLoadNote').textContent = supabaseInitError;
+  }
+
+  function queueCloudSync() {
+    if (!supabaseClient || !currentUser) return;
+    clearTimeout(syncTimer);
+    setSyncStatus('pending', 'Saved locally · sync pending');
+    syncTimer = setTimeout(() => syncNow(), 700);
+  }
+
+  async function syncNow() {
+    if (!supabaseClient || !currentUser) return;
+    if (syncInFlight) { syncQueued = true; return; }
+    clearTimeout(syncTimer);
+    syncInFlight = true;
+    syncQueued = false;
+    $('#syncNowButton').disabled = true;
+    const userId = currentUser.id;
+    if (!state.updatedAt) saveState({ cloud: false });
+    const timestamp = state.updatedAt;
+    const payload = cloudData();
+    setSyncStatus('syncing', 'Syncing…');
+    try {
+      const { error } = await supabaseClient.from('user_workouts').upsert({ user_id: userId, data: payload, updated_at: timestamp }, { onConflict: 'user_id' });
+      if (error) throw error;
+      if (currentUser?.id === userId) setSyncStatus('synced', 'Synced to cloud');
+    } catch (error) {
+      console.error('Cloud sync failed:', error);
+      setSyncStatus('sync-error', 'Saved locally · sync failed');
+      showToast(`Cloud sync failed; your local data is safe. ${error.message || ''}`, true);
+    } finally {
+      syncInFlight = false;
+      $('#syncNowButton').disabled = false;
+      if (syncQueued || state.updatedAt !== timestamp) queueCloudSync();
+    }
+  }
+
   function exportData() {
     const data = sanitizeState(state);
     data.settings.apiKey = '';
     data.settings.geminiApiKey = '';
-    const payload = { app: 'Form Workout Tracker', version: 1, exportedAt: new Date().toISOString(), data };
+    const payload = { app: 'Form Workout Tracker', version: 2, exportedAt: new Date().toISOString(), data };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -725,7 +1356,7 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast('Backup exported. Your API key was not included.');
+    showToast('Backup exported. AI API keys were not included.');
   }
 
   async function importData(file) {
@@ -755,7 +1386,78 @@
     }
   }
 
+  function updateActiveWorkoutTimer() {
+    if (!activeWorkout) return;
+    const elapsed = Math.max(0, Math.floor((Date.now() - activeWorkout.startedAt) / 1000));
+    const hours = Math.floor(elapsed / 3600);
+    const minutes = Math.floor((elapsed % 3600) / 60);
+    const seconds = elapsed % 60;
+    $('#activeWorkoutTimer').textContent = hours
+      ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+      : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+
+  function startActiveWorkout() {
+    if (activeWorkout) {
+      showToast('Your workout timer is already running.');
+      return;
+    }
+    const iso = toISO(new Date());
+    const workout = workoutForDate(iso);
+    activeWorkout = { date: iso, startedAt: Date.now() };
+    $('#activeWorkoutTitle').textContent = workout?.title || 'Open workout';
+    $('#activeWorkoutCapsule').hidden = false;
+    updateActiveWorkoutTimer();
+    activeWorkoutTimer = setInterval(updateActiveWorkoutTimer, 1000);
+    showToast(workout ? `${workout.title} started. Finish when you’re ready to log it.` : 'Open workout started. You can log the session when you finish.');
+  }
+
+  function stopActiveWorkout() {
+    clearInterval(activeWorkoutTimer);
+    activeWorkoutTimer = null;
+    activeWorkout = null;
+    $('#activeWorkoutCapsule').hidden = true;
+  }
+
+  function finishActiveWorkout() {
+    if (!activeWorkout) return;
+    const { date, startedAt } = activeWorkout;
+    const minutes = Math.max(1, Math.min(1440, Math.round((Date.now() - startedAt) / 60000)));
+    stopActiveWorkout();
+    openLog(date);
+    $('#durationInput').value = String(minutes);
+    updateDurationPresets();
+  }
+
   function bindEvents() {
+    $$('.nav-tab[data-view]').forEach((button) => button.addEventListener('click', () => switchView(button.dataset.view)));
+    $$('[data-go-progression]').forEach((button) => button.addEventListener('click', () => switchView('progression')));
+    $('#progressionImportButton').addEventListener('click', openPlanImporter);
+    $$('[data-unit]').forEach((button) => button.addEventListener('click', () => {
+      if (state.settings.weightUnit === button.dataset.unit) return;
+      state.settings.weightUnit = button.dataset.unit;
+      saveState();
+      renderProgression();
+    }));
+    $('#routineList').addEventListener('change', (event) => {
+      if (event.target.matches('[data-weight-key]')) saveWorkingWeight(event.target);
+    });
+    $('#routineList').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && event.target.matches('[data-weight-key]')) event.target.blur();
+    });
+    $('#authButton').addEventListener('click', () => {
+      setAuthStatus('');
+      renderAuthState();
+      openDialog($('#authDialog'));
+    });
+    $('#emailAuthForm').addEventListener('submit', (event) => { event.preventDefault(); handleEmailAuth(false); });
+    $('#emailSignUpButton').addEventListener('click', () => handleEmailAuth(true));
+    $$('.oauth-button').forEach((button) => button.addEventListener('click', () => handleOAuth(button.dataset.provider)));
+    $('#syncNowButton').addEventListener('click', syncNow);
+    $('#signOutButton').addEventListener('click', signOut);
+    $('#startWorkoutButton').addEventListener('click', startActiveWorkout);
+    $('#closeActiveWorkout').addEventListener('click', stopActiveWorkout);
+    $('#finishActiveWorkout').addEventListener('click', finishActiveWorkout);
     $('#calendarGrid').addEventListener('click', (event) => {
       const day = event.target.closest('.calendar-day');
       if (day) selectDate(day.dataset.date);
@@ -876,6 +1578,8 @@
   setupIntro();
   bindEvents();
   render();
+  renderAuthState();
+  setupSupabase();
 })();
 
 
