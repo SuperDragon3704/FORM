@@ -8,9 +8,12 @@
   <title>Form — Workout Tracker</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161a20'/%3E%3Cpath d='M9 24V15h4v9zm6 0V7h4v17zm6 0V11h4v13z' fill='%23e11d48'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="features.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="progression.js" defer></script>
+  <script src="exercise-library.js" defer></script>
+  <script src="active-workout.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body class="intro-open">
@@ -110,12 +113,61 @@
     </div>
 
     <div class="app-view" id="libraryView" data-view-panel="library" hidden>
-      <section class="hero" aria-labelledby="libraryTitle"><div><p class="eyebrow">MOVEMENT, ORGANIZED</p><h1 id="libraryTitle">Exercise <span>Library.</span></h1><p class="hero-copy">A dedicated home for exercise instructions, substitutions, and movement history.</p></div></section>
-      <section class="empty-view panel library-placeholder"><div class="empty-view-icon"><svg class="icon"><use href="#icon-book"/></svg></div><p class="section-kicker">COMING IN STEP 2</p><h2>Your exercise library is ready to be wired.</h2><p>The navigation and view are in place. Your current plans and progression tools are available now.</p><button class="button button-secondary" type="button" data-go-progression>Open Workout &amp; Progression <span aria-hidden="true">→</span></button></section>
+      <section class="hero" aria-labelledby="libraryTitle"><div><p class="eyebrow">MOVEMENT, ORGANIZED</p><h1 id="libraryTitle">Exercise <span>Library.</span></h1><p class="hero-copy">Search 800+ movements, understand the anatomy, and build your routine with better form.</p></div><a class="dataset-credit" href="https://github.com/yuhonas/free-exercise-db" target="_blank" rel="noopener noreferrer"><strong id="exerciseDatasetCount">800+</strong><span>Public-domain exercises<br>free-exercise-db ↗</span></a></section>
+      <section class="library-workspace panel" aria-label="Searchable exercise database">
+        <div class="library-controls">
+          <label class="library-search"><span class="sr-only">Search exercises</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="exerciseSearch" type="search" placeholder="Search by exercise or muscle…" autocomplete="off" spellcheck="false"></label>
+          <label class="library-filter"><span>Muscle group</span><select id="muscleFilter"><option value="">All muscles</option></select></label>
+          <label class="library-filter"><span>Equipment</span><select id="equipmentFilter"><option value="">All equipment</option></select></label>
+          <label class="library-filter"><span>Difficulty</span><select id="difficultyFilter"><option value="">All levels</option><option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="expert">Expert</option></select></label>
+          <button class="button button-quiet button-small" id="clearExerciseFilters" type="button">Clear</button>
+        </div>
+        <div class="library-meta"><p id="exerciseLibraryStatus" role="status">Open-source movement data, cached on this device.</p><button class="text-button" id="refreshExerciseLibrary" type="button">Refresh data</button></div>
+        <div id="exerciseGrid" class="exercise-grid" aria-busy="true"></div>
+        <div class="library-results-footer"><span id="exerciseResultCount"></span><button class="button button-secondary button-small" id="loadMoreExercises" type="button" hidden>Load more exercises</button></div>
+      </section>
     </div>
   </main>
-  <section class="active-workout-capsule" id="activeWorkoutCapsule" aria-label="Active workout" hidden><span class="active-pulse" aria-hidden="true"></span><div><p>NOW TRAINING</p><strong id="activeWorkoutTitle">Workout</strong></div><time id="activeWorkoutTimer">00:00</time><button class="button button-primary button-small" id="finishActiveWorkout" type="button"><svg class="icon"><use href="#icon-check"/></svg> Finish &amp; log</button><button class="icon-button" id="closeActiveWorkout" type="button" aria-label="Close active workout"><svg class="icon"><use href="#icon-close"/></svg></button></section>
+  <dialog class="workout-launch" id="workoutLaunch" aria-labelledby="workoutLaunchTitle">
+    <div class="launch-sequence" id="launchSequence" aria-hidden="true">
+      <div class="launch-tunnel"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+      <div class="chamber-door chamber-door-left"></div><div class="chamber-door chamber-door-right"></div>
+      <div class="launch-lock"><div class="lock-reticle"><i></i><i></i><i></i><i></i></div><p>SESSION INITIALIZING</p><strong id="workoutLaunchTitle">LOCK IN. SHOW UP.</strong><span>FORM / TRAINING SYSTEM</span></div>
+    </div>
+    <div class="capsule-interface" id="capsuleInterface" hidden>
+      <header class="capsule-header"><a class="brand" href="./" tabindex="-1" aria-hidden="true"><span class="brand-mark"><i></i><i></i><i></i></span><span>FORM<span class="brand-period">.</span></span></a><div class="capsule-header-status"><span class="hud-dot"></span><span id="capsulePhaseLabel">PRE-WORKOUT / INTAKE</span></div><span class="capsule-code">SESSION // 01</span></header>
+      <section class="intake-panel" id="intakePanel" aria-labelledby="intakeTitle">
+        <div class="intake-heading"><p class="section-kicker">BEFORE THE FIRST REP</p><h2 id="intakeTitle">Fuel the work.</h2><p>A quick check-in. Your targets stay on this device unless you choose AI refinement.</p></div>
+        <form id="preWorkoutForm">
+          <fieldset class="protein-question"><legend>Will you be taking protein after working out?</legend><div class="binary-choice"><label><input type="radio" name="proteinAfter" value="yes" required><span>Yes</span></label><label><input type="radio" name="proteinAfter" value="no" required><span>No</span></label></div></fieldset>
+          <div class="intake-fields"><label class="field"><span>Body weight <small>optional</small></span><div class="weight-with-unit"><input id="intakeBodyWeight" type="number" min="1" max="1000" step="0.1" inputmode="decimal" placeholder="e.g. 75"><select id="intakeWeightUnit" aria-label="Body weight unit"><option value="kg">kg</option><option value="lbs">lbs</option></select></div></label><label class="field"><span>Current goal</span><select id="intakeGoal"><option value="cut">Cut</option><option value="maintain" selected>Maintain</option><option value="lean-bulk">Lean Bulk</option></select></label></div>
+          <div class="nutrition-targets" id="nutritionTargets" aria-live="polite"><article><span>DAILY PROTEIN</span><strong id="dailyProteinTarget">1.6–2.2 <small>g/kg</small></strong><p id="dailyProteinDetail">Add body weight for grams per day</p></article><article><span>AFTER TRAINING</span><strong id="postWorkoutProteinTarget">25–40 <small>g</small></strong><p id="postWorkoutProteinDetail">Leucine-rich protein, if planned</p></article><article><span>CALORIE / GOAL</span><strong id="calorieGoalTarget">Maintain</strong><p id="calorieGoalDetail">Add body weight for a planning estimate</p></article></div>
+          <p class="nutrition-source">ISSN/ACSM-aligned protein range: 1.6–2.2 g/kg/day. Post-workout guidance: 25–40 g of high-quality, leucine-rich protein within a practical 0–2 hour window; total daily intake matters most. Calorie estimates are broad planning guides, not measured energy needs.</p>
+          <label class="nutrition-ai-toggle" id="nutritionAiOption" hidden><input id="refineNutritionWithAI" type="checkbox"><span><strong>Refine with saved AI key</strong><small>Optional. Sends only weight, goal, and protein choice.</small></span></label>
+          <p class="form-status" id="nutritionStatus" role="status"></p>
+          <div class="intake-actions"><button class="button button-secondary" id="calculateTargetsButton" type="button">Calculate targets</button><button class="button button-primary" id="enterWorkoutButton" type="submit">Enter Workout HUD <span aria-hidden="true">→</span></button></div>
+        </form>
+      </section>
+      <section class="active-session-panel" id="activeSessionPanel" aria-labelledby="activeSessionTitle" hidden>
+        <div class="session-hud-top"><div><p class="section-kicker">LIVE WORKOUT / EXECUTION</p><h2 id="activeSessionTitle">Today’s workout</h2><p id="activeSessionDate"></p></div><div class="session-timer"><span>ELAPSED</span><time id="activeWorkoutTimer">00:00</time></div></div>
+        <div class="session-progress"><div><span id="sessionProgressLabel">0 / 0 sets complete</span><strong id="sessionProgressPercent">0%</strong></div><div class="session-progress-track" aria-hidden="true"><span id="sessionProgressBar"></span></div></div>
+        <div class="active-exercise-list" id="activeExerciseList"></div>
+        <div class="active-empty" id="activeEmptyState" hidden><p class="section-kicker">OPEN SESSION</p><h3>No exercises are assigned today.</h3><p>Train freely, then finish here to record the elapsed time. You can also exit to add actual reps, weights, and notes manually.</p><button class="button button-primary" id="finishOpenWorkout" type="button">Finish &amp; log open workout</button></div>
+        <div class="session-complete-bar"><p><span class="hud-dot"></span><span id="sessionCompletionHint">Check each set as you finish it.</span></p><button class="button button-primary" id="completeSessionButton" type="button" disabled><svg class="icon"><use href="#icon-check"/></svg> Complete &amp; log</button></div>
+      </section>
+    </div>
+    <button class="exit-manual" id="exitToManualLog" type="button">Exit to Manual Log <span aria-hidden="true">↗</span></button>
+  </dialog>
   <footer class="site-footer"><p id="footerStorageText">Guest mode: your data stays in this browser. Export regularly to keep a backup.</p><span>FORM / TRAIN WITH INTENT</span></footer>
+
+  <dialog class="modal exercise-detail-modal" id="exerciseDetailDialog" aria-labelledby="exerciseDetailTitle">
+    <div class="modal-header"><div><p class="section-kicker" id="exerciseDetailKicker">EXERCISE / FORM GUIDE</p><h2 id="exerciseDetailTitle">Exercise</h2><div class="exercise-detail-tags" id="exerciseDetailTags"></div></div><button class="icon-button modal-close" type="button" data-close aria-label="Close exercise details"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+    <div class="modal-body exercise-detail-body">
+      <section class="anatomy-panel" aria-labelledby="anatomyTitle"><div class="anatomy-heading"><div><p class="section-kicker">TARGET ANATOMY</p><h3 id="anatomyTitle">Muscle visualizer</h3></div><div class="anatomy-toggle" role="group" aria-label="Anatomical view"><button type="button" data-anatomy-view="front" class="active" aria-pressed="true">Front</button><button type="button" data-anatomy-view="back" aria-pressed="false">Back</button></div></div><div class="anatomy-stage"><div id="frontMuscleDiagram" class="muscle-diagram"></div><div id="backMuscleDiagram" class="muscle-diagram" hidden></div></div><p class="muscle-selection" id="muscleSelection" aria-live="polite">Select a highlighted muscle to inspect its role.</p><div class="anatomy-legend"><span><i class="primary"></i>Primary target</span><span><i class="secondary"></i>Secondary / stabilizer</span></div></section>
+      <div class="exercise-guidance"><section><p class="section-kicker">PROPER FORM / STEP BY STEP</p><h3>Move with control.</h3><ol class="form-cues" id="exerciseFormCues"></ol></section><section class="mistake-panel"><p class="section-kicker">COMMON MISTAKES</p><h3>Protect the quality of every rep.</h3><ul id="exerciseMistakes"></ul></section></div>
+    </div>
+    <div class="exercise-detail-actions"><div class="demo-links"><a class="button button-secondary" id="watchFormDemo" href="https://www.youtube.com/" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#icon-play"/></svg> Watch Form Demo <span aria-hidden="true">↗</span></a><a class="curated-demo" id="curatedFormDemo" href="https://www.youtube.com/" target="_blank" rel="noopener noreferrer" hidden>Curated compound-lift tutorial ↗</a></div><div class="add-routine-controls"><label><span>Day</span><select id="routineDaySelect" aria-label="Routine day"></select></label><label><span>Sets</span><input id="libraryExerciseSets" type="number" min="1" max="20" value="3" aria-label="Sets to add"></label><label><span>Reps</span><input id="libraryExerciseReps" type="text" maxlength="30" value="8-12" aria-label="Target reps or duration"></label><button class="button button-primary" id="addExerciseToRoutine" type="button"><svg class="icon"><use href="#icon-plus"/></svg> Add to Routine</button></div><p class="routine-add-status" id="routineAddStatus" role="status"></p></div>
+  </dialog>
 
   <dialog class="modal import-modal" id="planImportDialog" aria-labelledby="importTitle">
     <form id="planImportForm">

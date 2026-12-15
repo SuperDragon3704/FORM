@@ -27,8 +27,8 @@
   let syncTimer = null;
   let syncInFlight = false;
   let syncQueued = false;
-  let activeWorkout = null;
-  let activeWorkoutTimer = null;
+  let exerciseLibrary = null;
+  let workoutLauncher = null;
 
   function emptySchedule() {
     return { weekdays: {}, dates: {}, cycle: null };
@@ -616,6 +616,7 @@
       else button.removeAttribute('aria-current');
     });
     if (view === 'progression') renderProgression();
+    if (view === 'library') exerciseLibrary?.activate();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -1386,47 +1387,114 @@
     }
   }
 
-  function updateActiveWorkoutTimer() {
-    if (!activeWorkout) return;
-    const elapsed = Math.max(0, Math.floor((Date.now() - activeWorkout.startedAt) / 1000));
-    const hours = Math.floor(elapsed / 3600);
-    const minutes = Math.floor((elapsed % 3600) / 60);
-    const seconds = elapsed % 60;
-    $('#activeWorkoutTimer').textContent = hours
-      ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-      : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-  }
-
-  function startActiveWorkout() {
-    if (activeWorkout) {
-      showToast('Your workout timer is already running.');
-      return;
+  function addExerciseToRoutine(exercise, routineKey) {
+    const addition = normalizeWorkout({ title: 'Exercise', exercises: [exercise] })?.exercises[0];
+    if (!addition) return false;
+    let container = null;
+    let index = null;
+    const weekday = String(routineKey || '').match(/^weekday:(\d)$/);
+    const cycle = String(routineKey || '').match(/^cycle:(\d+)$/);
+    const date = String(routineKey || '').match(/^date:(\d{4}-\d{2}-\d{2})$/);
+    if (weekday && state.schedule.weekdays[weekday[1]]) container = state.schedule.weekdays;
+    else if (cycle && state.schedule.cycle?.days[Number(cycle[1])]) {
+      container = state.schedule.cycle.days;
+      index = Number(cycle[1]);
+    } else if (date && state.schedule.dates[date[1]]) {
+      container = state.schedule.dates;
+      index = date[1];
+    } else return false;
+    if (index === null) index = weekday[1];
+    const original = container[index];
+    const updated = normalizeWorkout({ ...original, exercises: [...original.exercises, addition] });
+    if (!updated) return false;
+    container[index] = updated;
+    if (!saveState()) {
+      container[index] = original;
+      return false;
     }
-    const iso = toISO(new Date());
-    const workout = workoutForDate(iso);
-    activeWorkout = { date: iso, startedAt: Date.now() };
-    $('#activeWorkoutTitle').textContent = workout?.title || 'Open workout';
-    $('#activeWorkoutCapsule').hidden = false;
-    updateActiveWorkoutTimer();
-    activeWorkoutTimer = setInterval(updateActiveWorkoutTimer, 1000);
-    showToast(workout ? `${workout.title} started. Finish when you’re ready to log it.` : 'Open workout started. You can log the session when you finish.');
+    render();
+    return true;
   }
 
-  function stopActiveWorkout() {
-    clearInterval(activeWorkoutTimer);
-    activeWorkoutTimer = null;
-    activeWorkout = null;
-    $('#activeWorkoutCapsule').hidden = true;
+  async function refineNutritionWithAI(targets) {
+    const provider = state.settings.provider;
+    const isGemini = provider === 'gemini';
+    const apiKey = isGemini ? state.settings.geminiApiKey : state.settings.apiKey;
+    if (!apiKey) throw new Error('No saved API key is available.');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    let response;
+    const prompt = `Refine a sports-nutrition planning estimate. Body weight: ${Math.round(targets.weightKg * 10) / 10} kg. Goal: ${targets.goalLabel}. Protein after training: ${targets.proteinAfter ? 'yes' : 'no'}. Use ISSN/ACSM daily protein guidance of 1.6-2.2 g/kg and 25-40 g leucine-rich protein after training. Calories are only a broad estimate because age, sex, height and activity are unknown; do not claim precision. Return ONLY JSON: {"proteinMin":number,"proteinMax":number,"proteinTarget":number,"calories":number,"rationale":"one concise sentence"}. All protein values are grams/day.`;
+    try {
+      response = await fetch(isGemini ? GEMINI_API_URL : API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model: isGemini ? state.settings.geminiModel || DEFAULT_GEMINI_MODEL : AI_MODEL,
+          messages: [{ role: 'system', content: 'You are a conservative sports-nutrition planning assistant. Return valid JSON only.' }, { role: 'user', content: prompt }],
+          temperature: 0.1, max_tokens: 500, stream: false
+        }),
+        signal: controller.signal
+      });
+    } finally { clearTimeout(timeout); }
+    if (!response.ok) throw new Error(`AI request failed (${response.status}).`);
+    const result = await response.json();
+    let content = result.choices?.[0]?.message?.content || '';
+    if (Array.isArray(content)) content = content.map((part) => part.text || '').join('');
+    const cleaned = String(content).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    try { return JSON.parse(cleaned); }
+    catch {
+      const start = cleaned.indexOf('{');
+      const end = cleaned.lastIndexOf('}');
+      if (start < 0 || end <= start) throw new Error('AI returned an unreadable response.');
+      return JSON.parse(cleaned.slice(start, end + 1));
+    }
   }
 
-  function finishActiveWorkout() {
-    if (!activeWorkout) return;
-    const { date, startedAt } = activeWorkout;
-    const minutes = Math.max(1, Math.min(1440, Math.round((Date.now() - startedAt) / 60000)));
-    stopActiveWorkout();
-    openLog(date);
-    $('#durationInput').value = String(minutes);
-    updateDurationPresets();
+  function completeActiveWorkout(session) {
+    if (!session || !isISO(session.date)) return false;
+    const workout = workoutForDate(session.date);
+    const routine = routineDescriptor(session.date, workout);
+    const exercises = sanitizePerformance(session.exercises);
+    state.logs[session.date] = {
+      duration: Math.max(1, Math.min(1440, Math.round(Number(session.duration) || 1))),
+      notes: '', completedAt: state.logs[session.date]?.completedAt || new Date().toISOString(),
+      routineKey: routine.key, routineTitle: routine.title, exercises
+    };
+    exercises.forEach((exercise) => {
+      const completed = exercise.sets.filter((set) => set.reps !== null && set.weight !== null);
+      if (!completed.length) return;
+      const latest = completed[completed.length - 1];
+      state.weights[Progression.exerciseKey(exercise.name)] = { name: exercise.name, value: latest.weight, unit: latest.unit, updatedAt: new Date().toISOString() };
+    });
+    if (!saveState()) return false;
+    selectDate(session.date);
+    showToast(`Workout complete — ${state.logs[session.date].duration} minutes logged. Nice work.`);
+    return true;
+  }
+
+  function initializeFeatures() {
+    exerciseLibrary = window.FormExerciseLibrary.create({
+      getRoutines: routineEntries,
+      addExercise: addExerciseToRoutine,
+      showToast
+    });
+    workoutLauncher = window.FormActiveWorkout.create({
+      today: () => toISO(new Date()),
+      workoutForDate,
+      weightUnit: () => state.settings.weightUnit,
+      workingWeight: (name) => currentWeight(Progression.exerciseKey(name)),
+      hasAIKey: () => Boolean(state.settings.provider === 'gemini' ? state.settings.geminiApiKey : state.settings.apiKey),
+      refineNutrition: refineNutritionWithAI,
+      completeSession: completeActiveWorkout,
+      openManualLog: (date, minutes) => {
+        openLog(date);
+        if (minutes) {
+          $('#durationInput').value = String(minutes);
+          updateDurationPresets();
+        }
+      }
+    });
   }
 
   function bindEvents() {
@@ -1455,9 +1523,7 @@
     $$('.oauth-button').forEach((button) => button.addEventListener('click', () => handleOAuth(button.dataset.provider)));
     $('#syncNowButton').addEventListener('click', syncNow);
     $('#signOutButton').addEventListener('click', signOut);
-    $('#startWorkoutButton').addEventListener('click', startActiveWorkout);
-    $('#closeActiveWorkout').addEventListener('click', stopActiveWorkout);
-    $('#finishActiveWorkout').addEventListener('click', finishActiveWorkout);
+    $('#startWorkoutButton').addEventListener('click', () => workoutLauncher.start());
     $('#calendarGrid').addEventListener('click', (event) => {
       const day = event.target.closest('.calendar-day');
       if (day) selectDate(day.dataset.date);
@@ -1576,6 +1642,7 @@
   }
 
   setupIntro();
+  initializeFeatures();
   bindEvents();
   render();
   renderAuthState();

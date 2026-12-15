@@ -26,6 +26,16 @@ To enable cloud sync:
 
 Schedules, logs, working weights, weight history, and non-secret settings are stored as one private JSON document per user. `localStorage` remains the instant cache and offline fallback. Sync uses last-write-wins timestamps. NVIDIA and Gemini API keys are deliberately excluded from cloud payloads and backups; they remain only in the current browser.
 
+## Exercise library and anatomy
+
+Tab 3 loads the public-domain JSON exercise data from [`yuhonas/free-exercise-db`](https://github.com/yuhonas/free-exercise-db). The dataset is cached in IndexedDB, with localStorage as a fallback, and reused offline for seven days before an automatic refresh. Search and muscle, equipment, and difficulty filters run locally. The detail dialog includes interactive front/back SVG muscle maps, dataset instructions, common-mistake guidance, exact-exercise YouTube searches, curated compound-lift links, and controls for adding the movement to any existing weekday, cycle day, or date-specific routine. Exercise images are intentionally not used because their licensing differs from the JSON data.
+
+## Active workout launch and nutrition intake
+
+**Start Working Out** opens a roughly 1.5-second CSS 3D launch sequence (skipped for reduced-motion users), followed by an optional-weight nutrition check-in. Local protein estimates use goal-specific ranges within the ISSN/ACSM-aligned 1.6–2.2 g/kg/day guidance, with 25–40 g of leucine-rich post-workout protein when planned. Calorie values are explicitly broad body-weight planning estimates, not measured energy expenditure. If an NVIDIA or Gemini key is already saved, the user can explicitly opt into AI refinement; only weight, goal, and protein choice are sent.
+
+The active HUD restores its timer and checked sets after reload, uses planned working weights, and records actual reps/load with each set. Checking the final set automatically saves the session through the existing workout-log model, including elapsed duration and calendar completion. **Exit to Manual Log** is always available in the bottom-right corner. Active-session state uses the separate `form-active-workout-v1` localStorage key and is cleared on completion or manual exit.
+
 ## Progression logging
 
 The existing workout log dialog now includes optional actual reps and weight for every planned working set. Double progression only activates after the top of the target rep range is reached on **every working set in two consecutive logged sessions**. Legacy checkmarks and logs with blank set results still count as completed sessions and contribute duration, but cannot trigger a load recommendation or volume.
@@ -42,4 +52,4 @@ With Python, Playwright, and Chrome or Edge installed:
 python tests/browser_smoke.py
 ```
 
-Set `CHROME_PATH` to a browser executable if needed, or install Playwright’s Chromium with `python -m playwright install chromium`. Tests start a temporary local server and cover offline guest mode, plan import, calendar states, progression, volume/duration, unit conversion, persistence, the active-workout capsule, the intro, all OAuth provider calls, and mocked cloud sync/secret exclusion. No real Supabase project or network credentials are needed.
+Set `CHROME_PATH` to a browser executable if needed, or install Playwright’s Chromium with `python -m playwright install chromium`. Tests start a temporary local server and cover offline guest mode, plan import, calendar states, progression, volume/duration, unit conversion, persistence, the exercise cache/anatomy/routine flow, launch animation, nutrition and mocked AI refinement, active-set completion/timer restoration, manual exit, the intro, all OAuth provider calls, and mocked cloud sync/secret exclusion. No real Supabase project or network credentials are needed.
