@@ -3,8 +3,9 @@
 
   // Supabase cloud sync is optional. Paste your project URL and public anon key below,
   // run supabase-schema.sql in the Supabase SQL Editor, then reload. Blank = guest mode.
-  const SUPABASE_URL = 'https://djzgmqqbceapflldhfyu.supabase.co';
-  const SUPABASE_ANON_KEY = 'sb_publishable_cx8ClbjsAuSNGWfu3JiIGA_yDe038eM';
+  const SUPABASE_URL = 'https://djzgmqqbceapflldhfyu.supabase.co'.trim();
+  const SUPABASE_ANON_KEY = 'sb_publishable_cx8ClBjsAuSN6Mfu3J1IGA_yDeB38eM'.trim();
+  const AUTH_REDIRECT_URL = 'https://superdragon3704.github.io/FORM/';
 
   const STORAGE_KEY = 'form-workout-tracker-v1';
   const API_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
@@ -1131,29 +1132,25 @@
   async function pullCloudState() {
     if (!supabaseClient || !currentUser) return;
     const userId = currentUser.id;
+    clearTimeout(syncTimer);
     setSyncStatus('syncing', 'Checking cloud…');
     try {
       const { data, error } = await supabaseClient.from('user_workouts').select('data,updated_at').eq('user_id', userId).maybeSingle();
       if (error) throw error;
       if (currentUser?.id !== userId) return;
       if (!data) { await syncNow(); return; }
-      const remoteTime = Date.parse(data.updated_at) || 0;
-      const localTime = Date.parse(state.updatedAt) || 0;
-      if (remoteTime > localTime) {
-        const localSecrets = { apiKey: state.settings.apiKey, geminiApiKey: state.settings.geminiApiKey };
-        state = sanitizeState(data.data);
-        state.settings.apiKey = localSecrets.apiKey;
-        state.settings.geminiApiKey = localSecrets.geminiApiKey;
-        state.updatedAt = data.updated_at;
-        saveState({ cloud: false, touch: false });
-        render();
-        setSyncStatus('synced', 'Synced from cloud');
-        showToast('Your newer cloud data was restored. Local API keys were kept.');
-      } else if (localTime > remoteTime) {
-        await syncNow();
-      } else {
-        setSyncStatus('synced', 'Synced to cloud');
-      }
+
+      // An existing account row is authoritative when a session is restored.
+      // Never overwrite it just because this device's guest cache has a newer timestamp.
+      const localSecrets = { apiKey: state.settings.apiKey, geminiApiKey: state.settings.geminiApiKey };
+      state = sanitizeState(data.data);
+      state.settings.apiKey = localSecrets.apiKey;
+      state.settings.geminiApiKey = localSecrets.geminiApiKey;
+      state.updatedAt = data.updated_at || state.updatedAt;
+      saveState({ cloud: false, touch: false });
+      render();
+      setSyncStatus('synced', 'Synced from cloud');
+      showToast('Your cloud data was restored. Local API keys were kept.');
     } catch (error) {
       console.error('Cloud restore failed:', error);
       setSyncStatus('sync-error', 'Local cache · cloud unavailable');
@@ -1162,27 +1159,23 @@
   }
 
   async function setupSupabase() {
-    if (!SUPABASE_URL.trim() || !SUPABASE_ANON_KEY.trim()) {
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
       renderAuthState();
       return;
     }
     try {
       if (!window.supabase?.createClient) throw new Error('The Supabase CDN could not load. Check your connection; local mode is still fully available.');
-      supabaseClient = window.supabase.createClient(SUPABASE_URL.trim(), SUPABASE_ANON_KEY.trim(), {
-        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
       });
-      const { data, error } = await supabaseClient.auth.getSession();
-      if (error) throw error;
-      currentUser = data.session?.user || null;
-      renderAuthState();
-      if (currentUser) await pullCloudState();
       supabaseClient.auth.onAuthStateChange((event, session) => {
+        // Defer database work so Supabase's internal auth lock is never held by cloud sync.
         setTimeout(async () => {
-          const previousId = currentUser?.id;
           currentUser = session?.user || null;
           renderAuthState();
-          if (currentUser && (event === 'SIGNED_IN' || currentUser.id !== previousId)) {
-            $('#authDialog').close();
+          if (currentUser && event === 'SIGNED_IN') {
+            clearTimeout(syncTimer);
+            if ($('#authDialog').open) $('#authDialog').close();
             showToast('Signed in. Checking your cloud data…');
             await pullCloudState();
           }
@@ -1192,6 +1185,11 @@
           }
         }, 0);
       });
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (error) throw error;
+      currentUser = data.session?.user || null;
+      renderAuthState();
+      if (currentUser) await pullCloudState();
     } catch (error) {
       console.error('Supabase initialization failed:', error);
       supabaseClient = null;
@@ -1218,7 +1216,7 @@
     setAuthStatus(signUp ? 'Creating your account…' : 'Signing in…');
     try {
       const { data, error } = signUp
-        ? await supabaseClient.auth.signUp({ email, password })
+        ? await supabaseClient.auth.signUp({ email, password, options: { emailRedirectTo: AUTH_REDIRECT_URL } })
         : await supabaseClient.auth.signInWithPassword({ email, password });
       if (error) throw error;
       if (signUp && !data.session) setAuthStatus('Account created. Check your email to confirm it, then sign in.', 'success');
@@ -1238,7 +1236,7 @@
       return;
     }
     setAuthStatus(`Opening ${provider === 'azure' ? 'Microsoft' : provider} sign in…`);
-    const { error } = await supabaseClient.auth.signInWithOAuth({ provider, options: { redirectTo: window.location.href.split('#')[0] } });
+    const { error } = await supabaseClient.auth.signInWithOAuth({ provider, options: { redirectTo: AUTH_REDIRECT_URL } });
     if (error) setAuthStatus(`${error.message} Check that this provider is enabled in Supabase Auth.`, 'error');
   }
 
@@ -1287,6 +1285,10 @@
     } else if (fallbackIcon) container.append(icon('user'));
   }
 
+  function userDisplayName(user) {
+    return cleanText(user?.user_metadata?.full_name || user?.user_metadata?.name || user?.user_metadata?.preferred_username || user?.email, 120) || 'Synced account';
+  }
+
   function renderAuthState() {
     const configured = Boolean(supabaseClient);
     $('#guestSetup').hidden = configured || Boolean(currentUser);
@@ -1294,12 +1296,15 @@
     $('#signedInAccount').hidden = !currentUser;
     $('#authTitle').textContent = currentUser ? 'Your synced account' : configured ? 'Sign in & sync' : 'Local guest mode';
     $('#authSubtitle').textContent = currentUser ? 'Your training is cached locally and backed up to Supabase.' : 'Keep a local instant cache and an optional secure cloud copy.';
-    $('#authButtonLabel').textContent = currentUser ? (currentUser.email || 'Synced account') : 'Sign In / Sync';
+    $('#authButtonLabel').textContent = currentUser ? userDisplayName(currentUser) : 'Sign In / Sync';
     $('#authButton').title = currentUser ? 'Manage account and cloud sync' : configured ? 'Sign in and sync your training' : 'Guest mode — open Supabase setup instructions';
+    $('#authButton').setAttribute('aria-label', currentUser ? `${userDisplayName(currentUser)} — manage account and sign out` : 'Sign in and sync');
+    $('#authButton').classList.toggle('signed-in', Boolean(currentUser));
     $('#authAvatar').classList.toggle('signed-in', Boolean(currentUser));
     renderAvatar($('#authAvatar'), currentUser);
     if (currentUser) {
-      $('#accountEmail').textContent = currentUser.email || 'Signed in';
+      $('#accountName').textContent = userDisplayName(currentUser);
+      $('#accountEmail').textContent = currentUser.email || 'Email unavailable';
       renderAvatar($('#accountAvatar'), currentUser);
       $('#footerStorageText').textContent = 'Signed in: local cache active, with private Supabase cloud sync. AI API keys stay on this device.';
     } else {
