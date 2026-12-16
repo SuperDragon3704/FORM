@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  // Supabase cloud sync is optional. Paste your project URL and public anon key below,
+  // run supabase-schema.sql in the Supabase SQL Editor, then reload. Blank = guest mode.
   const SUPABASE_URL = 'https://djzgmqqbceapflldhfyu.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_cx8ClbjsAuSNGWfu3JiIGA_yDe038eM';
 

@@ -90,6 +90,7 @@
     let active = restoreSession();
     let timer = null;
     let launchPlayer = null;
+    let launchDismissTimer = null;
     let completionTimer = null;
     let finishing = false;
     let currentTargets = null;
@@ -102,19 +103,30 @@
 
     function showInterface(phase, transition = false) {
       stopLaunch();
-      $('#launchSequence').hidden = true;
+      clearTimeout(launchDismissTimer);
+      const launch = $('#launchSequence');
+      const capsule = $('#capsuleInterface');
       $('#exitToManualLog').hidden = false;
-      $('#capsuleInterface').hidden = false;
+      capsule.hidden = false;
       $('#intakePanel').hidden = phase !== 'intake';
       $('#activeSessionPanel').hidden = phase !== 'active';
       $('#capsulePhaseLabel').textContent = phase === 'active' ? 'Workout in progress' : 'Pre-workout check';
       dialog.setAttribute('aria-labelledby', phase === 'active' ? 'activeSessionTitle' : 'intakeTitle');
       document.body.classList.add('workout-open');
+      capsule.classList.remove('is-arriving');
+      launch.classList.remove('is-dissolving');
       if (transition && !reducedMotion.matches) {
-        $('#capsuleInterface').classList.remove('is-arriving');
-        void $('#capsuleInterface').offsetWidth;
-        $('#capsuleInterface').classList.add('is-arriving');
-      } else $('#capsuleInterface').classList.remove('is-arriving');
+        launch.hidden = false;
+        void launch.offsetWidth;
+        launch.classList.add('is-dissolving');
+        void capsule.offsetWidth;
+        capsule.classList.add('is-arriving');
+        launchDismissTimer = setTimeout(() => {
+          launch.hidden = true;
+          launch.classList.remove('is-dissolving', 'is-launching', 'webgl-ready');
+          capsule.classList.remove('is-arriving');
+        }, 650);
+      } else launch.hidden = true;
     }
 
     function openDialog() {
@@ -123,11 +135,17 @@
 
     function closeDialog() {
       stopLaunch();
+      clearTimeout(launchDismissTimer);
       clearTimeout(completionTimer);
       clearInterval(timer);
       timer = null;
       document.body.classList.remove('workout-open');
       if (dialog.open) dialog.close();
+    }
+
+    function dismissWorkoutOverlay() {
+      closeDialog();
+      updateStartButton();
     }
 
     function intakeValues() {
@@ -430,7 +448,7 @@
       $('#launchWorkoutName').textContent = (workout?.title || 'Your workout starts here').toUpperCase();
       $('#launchExitFlash').style.opacity = '0';
       $('#launchSequence').hidden = false;
-      $('#launchSequence').classList.remove('is-launching', 'webgl-ready');
+      $('#launchSequence').classList.remove('is-launching', 'webgl-ready', 'is-dissolving');
       void $('#launchSequence').offsetWidth;
       $('#launchSequence').classList.add('is-launching');
       launchPlayer = window.FormWorkoutTunnel.play({
@@ -449,6 +467,7 @@
       ['#intakeBodyWeight', '#intakeWeightUnit', '#intakeGoal'].forEach((selector) => $(selector).addEventListener('input', () => calculateLocal()));
       $$('input[name="proteinAfter"]').forEach((input) => input.addEventListener('change', () => calculateLocal()));
       $('#exitToManualLog').addEventListener('click', exitToManualLog);
+      $('#closeWorkoutOverlay').addEventListener('click', dismissWorkoutOverlay);
       $('#skipWorkoutLaunch').addEventListener('click', () => showInterface('intake', true));
       $('#completeSessionButton').addEventListener('click', completeSession);
       $('#finishOpenWorkout').addEventListener('click', completeSession);

@@ -44,12 +44,13 @@ svg { display: block; }
 .icon { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
 
 .site-header {
-  width: min(1400px, calc(100% - 64px));
-  margin: 0 auto;
+  width: 100%;
+  margin: 0;
+  padding: 0 clamp(20px, 3vw, 48px);
   border-bottom: 1px solid var(--border);
 }
-.header-main { min-height: 82px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
-.top-nav { width: fit-content; max-width: 100%; margin: 0 auto 16px; padding: 4px; display: flex; align-items: center; gap: 3px; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: rgba(22, 26, 32, .88); scrollbar-width: none; }
+.header-main { width: 100%; min-height: 82px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.top-nav { width: 100%; max-width: none; margin: 0 auto 16px; padding: 4px; display: flex; align-items: center; justify-content: center; gap: 3px; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: rgba(22, 26, 32, .88); scrollbar-width: none; }
 .top-nav::-webkit-scrollbar { display: none; }
 .nav-tab { min-height: 38px; padding: 8px 14px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: 0 0 auto; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; transition: color .18s ease, background .18s ease, border-color .18s ease; }
 .nav-tab .icon { width: 15px; height: 15px; }
@@ -404,7 +405,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   .routine-metrics { gap: 18px; }
 }
 @media (max-width: 780px) {
-  .top-nav { width: 100%; }
+  .top-nav { width: 100%; justify-content: flex-start; }
   .routine-card-header { display: grid; }
   .routine-metrics { justify-content: flex-start; }
   .progression-stats { grid-template-columns: 1fr 1fr; }
@@ -451,7 +452,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
   .local-status { display: none; }
 }
 @media (max-width: 780px) {
-  .site-header, .app-shell, .site-footer { width: calc(100% - 36px); }
+  .site-header { width: 100%; padding-left: 18px; padding-right: 18px; }
+  .app-shell, .site-footer { width: calc(100% - 36px); }
   .hero { display: block; margin-bottom: 30px; }
   .hero-actions { padding-top: 24px; }
   .stats-grid { grid-template-columns: 1fr 1fr; }

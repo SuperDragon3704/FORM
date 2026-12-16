@@ -2,7 +2,7 @@
   'use strict';
 
   const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js';
-  const DURATION = 2400;
+  const DURATION = 3400;
 
   function environmentMap(THREE) {
     const faces = Array.from({ length: 6 }, (_, index) => {
@@ -220,8 +220,10 @@
 
     function render(progress, elapsed) {
       resize();
-      const accelerated = Math.pow(progress, 1.55);
-      const t = Math.min(0.985, 0.006 + accelerated * 0.979);
+      const easedProgress = progress < 0.5
+        ? 4 * progress * progress * progress
+        : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+      const t = Math.min(0.985, 0.006 + easedProgress * 0.979);
       const position = curve.getPointAt(t);
       const shake = 0.012 + progress * 0.045;
       position.x += Math.sin(elapsed * 31) * shake;
