@@ -13,6 +13,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="progression.js" defer></script>
   <script src="exercise-library.js" defer></script>
+  <script src="workout-tunnel.js" defer></script>
   <script src="active-workout.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -129,13 +130,15 @@
     </div>
   </main>
   <dialog class="workout-launch" id="workoutLaunch" aria-labelledby="workoutLaunchTitle">
-    <div class="launch-sequence" id="launchSequence" aria-hidden="true">
-      <div class="launch-tunnel"><span></span><span></span><span></span><span></span><span></span><span></span></div>
-      <div class="chamber-door chamber-door-left"></div><div class="chamber-door chamber-door-right"></div>
-      <div class="launch-lock"><div class="lock-reticle"><i></i><i></i><i></i><i></i></div><p>SESSION INITIALIZING</p><strong id="workoutLaunchTitle">LOCK IN. SHOW UP.</strong><span>FORM / TRAINING SYSTEM</span></div>
+    <div class="launch-sequence" id="launchSequence">
+      <canvas id="workoutTunnelCanvas" aria-hidden="true"></canvas>
+      <div class="launch-fallback" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="launch-title" id="workoutLaunchTitle"><span>READY TO</span><strong>TRAIN</strong><small id="launchWorkoutName">YOUR WORKOUT STARTS HERE</small></div>
+      <div class="launch-exit-flash" id="launchExitFlash" aria-hidden="true"></div>
+      <button class="launch-skip" id="skipWorkoutLaunch" type="button">Skip intro <span aria-hidden="true">→</span></button>
     </div>
     <div class="capsule-interface" id="capsuleInterface" hidden>
-      <header class="capsule-header"><a class="brand" href="./" tabindex="-1" aria-hidden="true"><span class="brand-mark"><i></i><i></i><i></i></span><span>FORM<span class="brand-period">.</span></span></a><div class="capsule-header-status"><span class="hud-dot"></span><span id="capsulePhaseLabel">PRE-WORKOUT / INTAKE</span></div><span class="capsule-code">SESSION // 01</span></header>
+      <header class="capsule-header"><a class="brand" href="./" tabindex="-1" aria-hidden="true"><span class="brand-mark"><i></i><i></i><i></i></span><span>FORM<span class="brand-period">.</span></span></a><div class="capsule-header-status"><span class="hud-dot"></span><span id="capsulePhaseLabel">Pre-workout check</span></div><span class="capsule-code">TRAIN WITH INTENT</span></header>
       <section class="intake-panel" id="intakePanel" aria-labelledby="intakeTitle">
         <div class="intake-heading"><p class="section-kicker">BEFORE THE FIRST REP</p><h2 id="intakeTitle">Fuel the work.</h2><p>A quick check-in. Your targets stay on this device unless you choose AI refinement.</p></div>
         <form id="preWorkoutForm">
@@ -145,11 +148,11 @@
           <p class="nutrition-source">ISSN/ACSM-aligned protein range: 1.6–2.2 g/kg/day. Post-workout guidance: 25–40 g of high-quality, leucine-rich protein within a practical 0–2 hour window; total daily intake matters most. Calorie estimates are broad planning guides, not measured energy needs.</p>
           <label class="nutrition-ai-toggle" id="nutritionAiOption" hidden><input id="refineNutritionWithAI" type="checkbox"><span><strong>Refine with saved AI key</strong><small>Optional. Sends only weight, goal, and protein choice.</small></span></label>
           <p class="form-status" id="nutritionStatus" role="status"></p>
-          <div class="intake-actions"><button class="button button-secondary" id="calculateTargetsButton" type="button">Calculate targets</button><button class="button button-primary" id="enterWorkoutButton" type="submit">Enter Workout HUD <span aria-hidden="true">→</span></button></div>
+          <div class="intake-actions"><button class="button button-secondary" id="calculateTargetsButton" type="button">Calculate targets</button><button class="button button-primary" id="enterWorkoutButton" type="submit">Start my workout <span aria-hidden="true">→</span></button></div>
         </form>
       </section>
       <section class="active-session-panel" id="activeSessionPanel" aria-labelledby="activeSessionTitle" hidden>
-        <div class="session-hud-top"><div><p class="section-kicker">LIVE WORKOUT / EXECUTION</p><h2 id="activeSessionTitle">Today’s workout</h2><p id="activeSessionDate"></p></div><div class="session-timer"><span>ELAPSED</span><time id="activeWorkoutTimer">00:00</time></div></div>
+        <div class="session-hud-top"><div><p class="section-kicker">TODAY’S SESSION</p><h2 id="activeSessionTitle">Today’s workout</h2><p id="activeSessionDate"></p></div><div class="session-timer"><span>ELAPSED</span><time id="activeWorkoutTimer">00:00</time></div></div>
         <div class="session-progress"><div><span id="sessionProgressLabel">0 / 0 sets complete</span><strong id="sessionProgressPercent">0%</strong></div><div class="session-progress-track" aria-hidden="true"><span id="sessionProgressBar"></span></div></div>
         <div class="active-exercise-list" id="activeExerciseList"></div>
         <div class="active-empty" id="activeEmptyState" hidden><p class="section-kicker">OPEN SESSION</p><h3>No exercises are assigned today.</h3><p>Train freely, then finish here to record the elapsed time. You can also exit to add actual reps, weights, and notes manually.</p><button class="button button-primary" id="finishOpenWorkout" type="button">Finish &amp; log open workout</button></div>

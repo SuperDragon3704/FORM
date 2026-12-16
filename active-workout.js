@@ -89,21 +89,32 @@
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let active = restoreSession();
     let timer = null;
-    let launchTimer = null;
+    let launchPlayer = null;
     let completionTimer = null;
     let finishing = false;
     let currentTargets = null;
     let totalSets = 0;
 
-    function showInterface(phase) {
-      clearTimeout(launchTimer);
+    function stopLaunch() {
+      launchPlayer?.stop();
+      launchPlayer = null;
+    }
+
+    function showInterface(phase, transition = false) {
+      stopLaunch();
       $('#launchSequence').hidden = true;
+      $('#exitToManualLog').hidden = false;
       $('#capsuleInterface').hidden = false;
       $('#intakePanel').hidden = phase !== 'intake';
       $('#activeSessionPanel').hidden = phase !== 'active';
-      $('#capsulePhaseLabel').textContent = phase === 'active' ? 'LIVE SESSION / HUD ACTIVE' : 'PRE-WORKOUT / INTAKE';
+      $('#capsulePhaseLabel').textContent = phase === 'active' ? 'Workout in progress' : 'Pre-workout check';
       dialog.setAttribute('aria-labelledby', phase === 'active' ? 'activeSessionTitle' : 'intakeTitle');
       document.body.classList.add('workout-open');
+      if (transition && !reducedMotion.matches) {
+        $('#capsuleInterface').classList.remove('is-arriving');
+        void $('#capsuleInterface').offsetWidth;
+        $('#capsuleInterface').classList.add('is-arriving');
+      } else $('#capsuleInterface').classList.remove('is-arriving');
     }
 
     function openDialog() {
@@ -111,7 +122,7 @@
     }
 
     function closeDialog() {
-      clearTimeout(launchTimer);
+      stopLaunch();
       clearTimeout(completionTimer);
       clearInterval(timer);
       timer = null;
@@ -413,11 +424,23 @@
         return;
       }
       $('#capsuleInterface').hidden = true;
+      $('#capsuleInterface').classList.remove('is-arriving');
+      $('#exitToManualLog').hidden = true;
+      const workout = adapter.workoutForDate(adapter.today());
+      $('#launchWorkoutName').textContent = (workout?.title || 'Your workout starts here').toUpperCase();
+      $('#launchExitFlash').style.opacity = '0';
       $('#launchSequence').hidden = false;
-      $('#launchSequence').classList.remove('is-launching');
+      $('#launchSequence').classList.remove('is-launching', 'webgl-ready');
       void $('#launchSequence').offsetWidth;
       $('#launchSequence').classList.add('is-launching');
-      launchTimer = setTimeout(() => showInterface('intake'), 1500);
+      launchPlayer = window.FormWorkoutTunnel.play({
+        canvas: $('#workoutTunnelCanvas'),
+        onComplete: () => showInterface('intake', true),
+        onProgress: (progress) => {
+          const flash = Math.max(0, (progress - 0.82) / 0.18);
+          $('#launchExitFlash').style.opacity = String(flash * flash);
+        }
+      });
     }
 
     function bindEvents() {
@@ -426,6 +449,7 @@
       ['#intakeBodyWeight', '#intakeWeightUnit', '#intakeGoal'].forEach((selector) => $(selector).addEventListener('input', () => calculateLocal()));
       $$('input[name="proteinAfter"]').forEach((input) => input.addEventListener('change', () => calculateLocal()));
       $('#exitToManualLog').addEventListener('click', exitToManualLog);
+      $('#skipWorkoutLaunch').addEventListener('click', () => showInterface('intake', true));
       $('#completeSessionButton').addEventListener('click', completeSession);
       $('#finishOpenWorkout').addEventListener('click', completeSession);
       dialog.addEventListener('cancel', (event) => { event.preventDefault(); exitToManualLog(); });
