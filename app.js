@@ -1,10 +1,8 @@
 (() => {
   'use strict';
 
-  // Supabase cloud sync is optional. Paste your project URL and public anon key below,
-  // run supabase-schema.sql in the Supabase SQL Editor, then reload. Blank = guest mode.
-  const SUPABASE_URL = '';
-  const SUPABASE_ANON_KEY = '';
+  const SUPABASE_URL = 'https://djzgmqqbceapflldhfyu.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_cx8ClbjsAuSNGWfu3JiIGA_yDe038eM';
 
   const STORAGE_KEY = 'form-workout-tracker-v1';
   const API_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
