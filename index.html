@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0f1115">
   <meta name="description" content="A calm, private workout tracker for planning training and logging consistency.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FORM">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/form-192.png">
   <title>Form — Workout Tracker</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161a20'/%3E%3Cpath d='M9 24V15h4v9zm6 0V7h4v17zm6 0V11h4v13z' fill='%23e11d48'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
@@ -107,6 +113,25 @@
         <article class="stat-card"><div class="stat-icon"><svg class="icon"><use href="#icon-clock"/></svg></div><div><p class="stat-label">Average session</p><p class="stat-value"><span id="averageDuration">0</span> <small>min</small></p><p class="stat-caption">Across all completed checkmarks</p></div></article>
         <article class="stat-card"><div class="stat-icon"><svg class="icon"><use href="#icon-dumbbell"/></svg></div><div><p class="stat-label">Total volume lifted</p><p class="stat-value"><span id="totalVolume">0</span> <small id="volumeUnit">lbs</small></p><p class="stat-caption">Actual logged sets × reps × load</p></div></article>
         <article class="stat-card"><div class="stat-icon"><svg class="icon"><use href="#icon-check"/></svg></div><div><p class="stat-label">Completed sessions</p><p class="stat-value" id="progressionSessionCount">0</p><p class="stat-caption" id="progressionDataCaption">Add set results when logging workouts</p></div></article>
+      </section>
+      <section class="panel progression-chart-card" id="progressionChartCard" aria-labelledby="progressionChartTitle">
+        <header class="progression-chart-header">
+          <div><p class="section-kicker">SESSION TREND</p><h2 id="progressionChartTitle">Training progress</h2></div>
+          <span class="chart-trend" id="progressionChartTrend" aria-live="polite"></span>
+        </header>
+        <div class="progression-chart-controls">
+          <div class="chart-mode-toggle" role="group" aria-label="Progress chart metric">
+            <button type="button" class="active" data-chart-mode="volume" aria-pressed="true">Total Volume</button>
+            <button type="button" data-chart-mode="weight" aria-pressed="false">Top Working Weight</button>
+            <button type="button" data-chart-mode="one-rm" aria-pressed="false">Estimated 1RM</button>
+          </div>
+          <label class="chart-exercise-field" id="chartExerciseField" hidden><span class="sr-only">Exercise for progress chart</span><select id="progressionChartExercise" aria-label="Exercise for progress chart"></select></label>
+        </div>
+        <div class="progression-chart-stage" id="progressionChartStage">
+          <canvas id="progressionChart" role="img" aria-label="Workout progress line chart"></canvas>
+          <div class="chart-tooltip" id="progressionChartTooltip" hidden></div>
+          <div class="chart-empty" id="progressionChartEmpty" hidden><strong>Your trend starts here.</strong><span>Log set results from two sessions to draw a progress line.</span></div>
+        </div>
       </section>
       <div class="progression-note"><svg class="icon"><use href="#icon-info"/></svg><p>Double progression looks for the top of the target rep range on every working set in two consecutive logged sessions. Older checkmarks without set results remain valid workout logs, but do not trigger load recommendations.</p></div>
       <section class="routine-list" id="routineList" aria-label="Workout routine breakdown"></section>
@@ -262,6 +287,13 @@ const SUPABASE_ANON_KEY = 'YOUR_PUBLIC_ANON_KEY';</code></pre>
     </div>
   </dialog>
 
+  <section class="rest-timer" id="restTimer" aria-label="Rest timer" hidden>
+    <div class="rest-timer-top"><span class="rest-timer-label" id="restTimerLabel">REST</span><time id="restTimerTime" role="timer">01:30</time><button class="rest-dismiss" id="restTimerDismiss" type="button" aria-label="Dismiss rest timer">×</button></div>
+    <div class="rest-timer-track" aria-hidden="true"><span id="restTimerProgress"></span></div>
+    <div class="rest-timer-presets" aria-label="Rest duration presets"><button type="button" data-rest-seconds="60">60s</button><button type="button" data-rest-seconds="90">90s</button><button type="button" data-rest-seconds="120">120s</button><button type="button" data-rest-seconds="180">180s</button></div>
+    <div class="rest-timer-actions"><button type="button" id="restTimerPause">Pause</button><button type="button" id="restTimerReset">Reset</button><button type="button" id="restTimerAdd">+30s</button></div>
+  </section>
+  <div class="pr-toast-region" id="prToastRegion" aria-live="assertive" aria-atomic="false"></div>
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
   <noscript><div class="noscript">Form needs JavaScript enabled to manage your workout schedule.</div></noscript>
 </body>

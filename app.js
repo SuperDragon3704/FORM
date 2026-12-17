@@ -30,6 +30,18 @@
   let syncQueued = false;
   let exerciseLibrary = null;
   let workoutLauncher = null;
+  let progressionChartMode = 'volume';
+  let progressionChartExercise = '';
+  let progressionChartData = { points: [], unit: 'lbs' };
+  let progressionChartPoints = [];
+  let progressionChartHover = -1;
+  let restTimerInterval = null;
+  let restTimerEndsAt = 0;
+  let restTimerRemaining = 90;
+  let restTimerDuration = 90;
+  let restTimerRunning = false;
+  let restAudioContext = null;
+  const notifiedPRs = new Map();
 
   function emptySchedule() {
     return { weekdays: {}, dates: {}, cycle: null };
@@ -43,7 +55,7 @@
       logs: {},
       weights: {},
       weightHistory: [],
-      settings: { useAI: false, apiKey: '', provider: 'nvidia', geminiApiKey: '', geminiModel: DEFAULT_GEMINI_MODEL, weightUnit: 'lbs' }
+      settings: { useAI: false, apiKey: '', provider: 'nvidia', geminiApiKey: '', geminiModel: DEFAULT_GEMINI_MODEL, weightUnit: 'lbs', restDuration: 90 }
     };
   }
 
@@ -174,6 +186,8 @@
     clean.settings.geminiApiKey = cleanText(raw.settings?.geminiApiKey, 500);
     clean.settings.geminiModel = cleanText(raw.settings?.geminiModel, 120) || DEFAULT_GEMINI_MODEL;
     clean.settings.weightUnit = raw.settings?.weightUnit === 'kg' ? 'kg' : 'lbs';
+    const restDuration = Number(raw.settings?.restDuration);
+    clean.settings.restDuration = Number.isFinite(restDuration) ? Math.max(15, Math.min(3600, Math.round(restDuration))) : 90;
     return clean;
   }
 
@@ -376,6 +390,158 @@
     return badge;
   }
 
+  function progressionChartExercises() {
+    const exercises = new Map();
+    Object.values(state.logs).forEach((log) => (log.exercises || []).forEach((exercise) => {
+      const key = Progression.exerciseKey(exercise.name);
+      if (key && !exercises.has(key)) exercises.set(key, cleanText(exercise.name, 160));
+    }));
+    return [...exercises].sort((a, b) => a[1].localeCompare(b[1]));
+  }
+
+  function progressionChartSeries() {
+    const unit = state.settings.weightUnit;
+    const logs = Object.entries(state.logs).sort(([a], [b]) => a.localeCompare(b));
+    if (progressionChartMode === 'volume') {
+      const points = logs.map(([date, log]) => ({ date, value: Progression.sessionVolume(log, unit) })).filter((point) => point.value > 0);
+      return { points, unit, exercises: [] };
+    }
+    const exercises = progressionChartExercises();
+    if (!exercises.some(([key]) => key === progressionChartExercise)) progressionChartExercise = exercises[0]?.[0] || '';
+    const points = logs.map(([date, log]) => {
+      const exercise = (log.exercises || []).find((entry) => Progression.exerciseKey(entry.name) === progressionChartExercise);
+      if (!exercise) return null;
+      const values = (exercise.sets || []).map(setPerformanceMetrics).filter(Boolean).map((metrics) => (
+        progressionChartMode === 'weight'
+          ? Progression.convertWeight(metrics.weightKg, 'kg', unit)
+          : Progression.convertWeight(metrics.oneRMKg, 'kg', unit)
+      ));
+      return values.length ? { date, value: Math.max(...values) } : null;
+    }).filter(Boolean);
+    return { points, unit, exercises };
+  }
+
+  function formatProgressionChartValue(value, compact = false) {
+    if (progressionChartMode === 'volume') {
+      if (compact && value >= 1000) return Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+      return formatVolume(value);
+    }
+    return formatWeight(value);
+  }
+
+  function renderProgressionChart() {
+    const canvas = $('#progressionChart');
+    if (!canvas) return;
+    $$('[data-chart-mode]').forEach((button) => {
+      const selected = button.dataset.chartMode === progressionChartMode;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    $('#chartExerciseField').hidden = progressionChartMode === 'volume';
+    progressionChartData = progressionChartSeries();
+    if (progressionChartMode !== 'volume') {
+      const select = $('#progressionChartExercise');
+      select.replaceChildren();
+      progressionChartData.exercises.forEach(([key, name]) => {
+        const option = document.createElement('option');
+        option.value = key;
+        option.textContent = name;
+        select.append(option);
+      });
+      select.value = progressionChartExercise;
+      select.disabled = !progressionChartData.exercises.length;
+    }
+    const { points, unit } = progressionChartData;
+    const empty = points.length < 2;
+    canvas.hidden = empty;
+    $('#progressionChartEmpty').hidden = !empty;
+    $('#progressionChartTooltip').hidden = true;
+    progressionChartHover = -1;
+    const trend = $('#progressionChartTrend');
+    trend.className = 'chart-trend';
+    canvas.setAttribute('aria-label', `${progressionChartMode === 'volume' ? 'Total session volume' : progressionChartMode === 'weight' ? 'Top working weight' : 'Estimated one-rep max'} across ${points.length} logged sessions`);
+    if (empty) {
+      trend.textContent = points.length ? 'One more session needed' : '';
+      progressionChartPoints = [];
+      return;
+    }
+    const latest = points.at(-1).value;
+    const previous = points.at(-2).value;
+    const delta = latest - previous;
+    const direction = delta > 0.001 ? 'up' : delta < -0.001 ? 'down' : 'flat';
+    trend.classList.add(direction);
+    const arrow = direction === 'up' ? '↑' : direction === 'down' ? '↓' : '→';
+    trend.textContent = `${arrow} ${formatProgressionChartValue(Math.abs(delta))} ${unit} vs previous`;
+    drawProgressionChart();
+  }
+
+  function drawProgressionChart() {
+    const canvas = $('#progressionChart');
+    const stage = $('#progressionChartStage');
+    const { points, unit } = progressionChartData;
+    if (!canvas || canvas.hidden || points.length < 2 || !stage.clientWidth) return;
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const pad = { left: 58, right: 18, top: 17, bottom: 32 };
+    const plotWidth = width - pad.left - pad.right;
+    const plotHeight = height - pad.top - pad.bottom;
+    const values = points.map((point) => point.value);
+    const lowValue = Math.min(...values);
+    const highValue = Math.max(...values);
+    const margin = Math.max((highValue - lowValue) * .18, highValue * .04, progressionChartMode === 'volume' ? 50 : 1);
+    const low = Math.max(0, lowValue - margin);
+    const high = highValue + margin || 1;
+    const xAt = (index) => pad.left + index / (points.length - 1) * plotWidth;
+    const yAt = (value) => pad.top + (1 - (value - low) / (high - low)) * plotHeight;
+    ctx.font = '9px Inter, sans-serif';
+    ctx.textBaseline = 'middle';
+    for (let row = 0; row <= 4; row += 1) {
+      const value = low + (high - low) * row / 4;
+      const y = yAt(value);
+      ctx.strokeStyle = 'rgba(154,164,178,.10)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(width - pad.right, y); ctx.stroke();
+      ctx.fillStyle = '#697380';
+      ctx.textAlign = 'right';
+      ctx.fillText(formatProgressionChartValue(value, true), pad.left - 9, y);
+    }
+    progressionChartPoints = points.map((point, index) => ({ x: xAt(index), y: yAt(point.value), index }));
+    const gradient = ctx.createLinearGradient(0, pad.top, 0, height - pad.bottom);
+    gradient.addColorStop(0, 'rgba(225,29,72,.14)');
+    gradient.addColorStop(1, 'rgba(225,29,72,0)');
+    ctx.beginPath();
+    progressionChartPoints.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+    ctx.lineTo(progressionChartPoints.at(-1).x, height - pad.bottom);
+    ctx.lineTo(progressionChartPoints[0].x, height - pad.bottom);
+    ctx.closePath(); ctx.fillStyle = gradient; ctx.fill();
+    ctx.beginPath();
+    progressionChartPoints.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
+    ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
+    const labelIndexes = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])];
+    ctx.font = '9px Inter, sans-serif'; ctx.fillStyle = '#697380'; ctx.textBaseline = 'alphabetic';
+    labelIndexes.forEach((index) => {
+      ctx.textAlign = index === 0 ? 'left' : index === points.length - 1 ? 'right' : 'center';
+      ctx.fillText(fromISO(points[index].date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), xAt(index), height - 9);
+    });
+    progressionChartPoints.forEach((point) => {
+      ctx.beginPath(); ctx.arc(point.x, point.y, point.index === progressionChartHover ? 5 : 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#161a20'; ctx.fill(); ctx.strokeStyle = '#e11d48'; ctx.lineWidth = 2; ctx.stroke();
+    });
+    if (progressionChartHover >= 0) {
+      const point = progressionChartPoints[progressionChartHover];
+      if (point) {
+        ctx.beginPath(); ctx.moveTo(point.x, pad.top); ctx.lineTo(point.x, height - pad.bottom);
+        ctx.strokeStyle = 'rgba(225,29,72,.28)'; ctx.lineWidth = 1; ctx.stroke();
+      }
+    }
+  }
+
   function renderProgression() {
     const unit = state.settings.weightUnit;
     const allLogs = Object.values(state.logs);
@@ -420,6 +586,43 @@
       if (routine.notes) card.append(makeElement('p', 'routine-notes', routine.notes));
       list.append(card);
     });
+    renderProgressionChart();
+  }
+
+  function initializeProgressionChart() {
+    $$('[data-chart-mode]').forEach((button) => button.addEventListener('click', () => {
+      progressionChartMode = button.dataset.chartMode;
+      renderProgressionChart();
+    }));
+    $('#progressionChartExercise').addEventListener('change', (event) => {
+      progressionChartExercise = event.target.value;
+      renderProgressionChart();
+    });
+    const canvas = $('#progressionChart');
+    canvas.addEventListener('mousemove', (event) => {
+      if (!progressionChartPoints.length) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const nearest = progressionChartPoints.reduce((best, point) => Math.abs(point.x - x) < Math.abs(best.x - x) ? point : best);
+      progressionChartHover = nearest.index;
+      drawProgressionChart();
+      const source = progressionChartData.points[nearest.index];
+      const tooltip = $('#progressionChartTooltip');
+      tooltip.replaceChildren(
+        makeElement('strong', '', `${formatProgressionChartValue(source.value)} ${progressionChartData.unit}`),
+        makeElement('span', '', fromISO(source.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }))
+      );
+      tooltip.style.left = `${Math.max(75, Math.min(rect.width - 75, nearest.x))}px`;
+      tooltip.style.top = `${Math.max(60, nearest.y)}px`;
+      tooltip.hidden = false;
+    });
+    canvas.addEventListener('mouseleave', () => {
+      progressionChartHover = -1;
+      $('#progressionChartTooltip').hidden = true;
+      drawProgressionChart();
+    });
+    if ('ResizeObserver' in window) new ResizeObserver(drawProgressionChart).observe($('#progressionChartStage'));
+    else window.addEventListener('resize', drawProgressionChart);
   }
 
   function saveWorkingWeight(input) {
@@ -832,6 +1035,7 @@
     if (!saveState()) return;
     $('#logDialog').close();
     selectDate(iso);
+    announcePRs(exercises, iso);
     showToast(`Workout saved — ${duration} minutes. Nice work.`);
   }
 
@@ -1473,9 +1677,220 @@
       state.weights[Progression.exerciseKey(exercise.name)] = { name: exercise.name, value: latest.weight, unit: latest.unit, updatedAt: new Date().toISOString() };
     });
     if (!saveState()) return false;
+    announcePRs(exercises, session.date);
     selectDate(session.date);
     showToast(`Workout complete — ${state.logs[session.date].duration} minutes logged. Nice work.`);
     return true;
+  }
+
+  function formatRestTime(seconds) {
+    const rounded = Math.max(0, Math.ceil(seconds));
+    return `${String(Math.floor(rounded / 60)).padStart(2, '0')}:${String(rounded % 60).padStart(2, '0')}`;
+  }
+
+  function updateRestTimerUI() {
+    $('#restTimerTime').textContent = formatRestTime(restTimerRemaining);
+    $('#restTimerProgress').style.width = `${Math.max(0, Math.min(100, restTimerRemaining / Math.max(1, restTimerDuration) * 100))}%`;
+    $('#restTimerLabel').textContent = restTimerRemaining <= 0 ? 'REST COMPLETE' : restTimerRunning ? 'REST' : 'REST PAUSED';
+    $('#restTimerPause').textContent = restTimerRunning ? 'Pause' : restTimerRemaining <= 0 ? 'Again' : 'Resume';
+    $$('[data-rest-seconds]').forEach((button) => button.classList.toggle('active', Number(button.dataset.restSeconds) === state.settings.restDuration));
+  }
+
+  function prepareRestAudio() {
+    try {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      restAudioContext ||= new AudioContext();
+      if (restAudioContext.state === 'suspended') restAudioContext.resume().catch(() => {});
+    } catch { /* Audio is an optional enhancement. */ }
+  }
+
+  function playRestChime() {
+    try {
+      if (!restAudioContext) return;
+      const now = restAudioContext.currentTime;
+      const oscillator = restAudioContext.createOscillator();
+      const gain = restAudioContext.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(660, now);
+      oscillator.frequency.setValueAtTime(880, now + .14);
+      gain.gain.setValueAtTime(.0001, now);
+      gain.gain.exponentialRampToValueAtTime(.045, now + .025);
+      gain.gain.exponentialRampToValueAtTime(.0001, now + .32);
+      oscillator.connect(gain).connect(restAudioContext.destination);
+      oscillator.start(now); oscillator.stop(now + .34);
+    } catch { /* Keep the visible timer usable without audio. */ }
+  }
+
+  function finishRestTimer() {
+    clearInterval(restTimerInterval);
+    restTimerInterval = null;
+    restTimerRunning = false;
+    restTimerRemaining = 0;
+    updateRestTimerUI();
+    playRestChime();
+    try { navigator.vibrate?.([180, 80, 180]); } catch { /* Vibration is optional. */ }
+  }
+
+  function tickRestTimer() {
+    restTimerRemaining = Math.max(0, (restTimerEndsAt - Date.now()) / 1000);
+    if (restTimerRemaining <= 0) finishRestTimer();
+    else updateRestTimerUI();
+  }
+
+  function startRestTimer(seconds = state.settings.restDuration) {
+    const duration = Math.max(15, Math.min(3600, Math.round(Number(seconds) || 90)));
+    clearInterval(restTimerInterval);
+    restTimerDuration = duration;
+    restTimerRemaining = duration;
+    restTimerEndsAt = Date.now() + duration * 1000;
+    restTimerRunning = true;
+    moveOverlayElement($('#restTimer'));
+    $('#restTimer').hidden = false;
+    prepareRestAudio();
+    updateRestTimerUI();
+    restTimerInterval = setInterval(tickRestTimer, 250);
+  }
+
+  function toggleRestTimer() {
+    if (restTimerRunning) {
+      restTimerRemaining = Math.max(0, (restTimerEndsAt - Date.now()) / 1000);
+      restTimerRunning = false;
+      clearInterval(restTimerInterval);
+      restTimerInterval = null;
+      updateRestTimerUI();
+      return;
+    }
+    if (restTimerRemaining <= 0) { startRestTimer(); return; }
+    restTimerEndsAt = Date.now() + restTimerRemaining * 1000;
+    restTimerRunning = true;
+    prepareRestAudio();
+    clearInterval(restTimerInterval);
+    restTimerInterval = setInterval(tickRestTimer, 250);
+    updateRestTimerUI();
+  }
+
+  function resetRestTimer() {
+    clearInterval(restTimerInterval);
+    restTimerInterval = null;
+    restTimerRunning = false;
+    restTimerDuration = state.settings.restDuration;
+    restTimerRemaining = restTimerDuration;
+    updateRestTimerUI();
+  }
+
+  function addRestTime() {
+    if (restTimerRunning) {
+      restTimerEndsAt += 30000;
+      restTimerRemaining = (restTimerEndsAt - Date.now()) / 1000;
+    } else restTimerRemaining += 30;
+    restTimerDuration = Math.max(restTimerDuration, restTimerRemaining);
+    updateRestTimerUI();
+  }
+
+  function initializeRestTimer() {
+    $$('[data-rest-seconds]').forEach((button) => button.addEventListener('click', () => {
+      state.settings.restDuration = Number(button.dataset.restSeconds);
+      saveState();
+      startRestTimer();
+    }));
+    $('#restTimerPause').addEventListener('click', toggleRestTimer);
+    $('#restTimerReset').addEventListener('click', resetRestTimer);
+    $('#restTimerAdd').addEventListener('click', addRestTime);
+    $('#restTimerDismiss').addEventListener('click', () => {
+      clearInterval(restTimerInterval);
+      restTimerInterval = null;
+      restTimerRunning = false;
+      $('#restTimer').hidden = true;
+    });
+    $('#workoutLaunch').addEventListener('close', () => {
+      document.body.append($('#restTimer'), $('#prToastRegion'));
+    });
+    restTimerRemaining = state.settings.restDuration;
+    restTimerDuration = state.settings.restDuration;
+    updateRestTimerUI();
+  }
+
+  function setPerformanceMetrics(set) {
+    const reps = Number(set?.reps);
+    const weight = Number(set?.weight);
+    if (!Number.isFinite(reps) || reps <= 0 || !Number.isFinite(weight) || weight <= 0) return null;
+    const weightKg = Progression.convertWeight(weight, set.unit, 'kg');
+    return { reps, weightKg, oneRMKg: weightKg * (1 + reps / 30) };
+  }
+
+  function previousExerciseBest(exerciseName, excludeDate = null) {
+    const key = Progression.exerciseKey(exerciseName);
+    let best = null;
+    Object.entries(state.logs).forEach(([date, log]) => {
+      if (date === excludeDate) return;
+      (log.exercises || []).filter((exercise) => Progression.exerciseKey(exercise.name) === key).forEach((exercise) => {
+        (exercise.sets || []).map(setPerformanceMetrics).filter(Boolean).forEach((metrics) => {
+          if (!best) best = { weightKg: 0, oneRMKg: 0 };
+          best.weightKg = Math.max(best.weightKg, metrics.weightKg);
+          best.oneRMKg = Math.max(best.oneRMKg, metrics.oneRMKg);
+        });
+      });
+    });
+    return best;
+  }
+
+  function findExercisePR(exercise, excludeDate) {
+    const previous = previousExerciseBest(exercise.name, excludeDate);
+    if (!previous) return null;
+    const candidates = (exercise.sets || []).map((set) => ({ set, metrics: setPerformanceMetrics(set) })).filter((entry) => entry.metrics);
+    if (!candidates.length) return null;
+    const heaviest = candidates.reduce((best, entry) => entry.metrics.weightKg > best.metrics.weightKg ? entry : best);
+    if (heaviest.metrics.weightKg > previous.weightKg + .001) {
+      return { name: exercise.name, type: 'weight', value: Number(heaviest.set.weight), unit: heaviest.set.unit, metricKg: heaviest.metrics.weightKg };
+    }
+    const highestOneRM = candidates.reduce((best, entry) => entry.metrics.oneRMKg > best.metrics.oneRMKg ? entry : best);
+    if (highestOneRM.metrics.oneRMKg > previous.oneRMKg + .001) {
+      return { name: exercise.name, type: 'one-rm', value: Progression.convertWeight(highestOneRM.metrics.oneRMKg, 'kg', highestOneRM.set.unit), unit: highestOneRM.set.unit, metricKg: highestOneRM.metrics.oneRMKg };
+    }
+    return null;
+  }
+
+  function moveOverlayElement(element) {
+    const workoutDialog = $('#workoutLaunch');
+    (workoutDialog.open ? workoutDialog : document.body).append(element);
+  }
+
+  function showPRToast(pr) {
+    const region = $('#prToastRegion');
+    moveOverlayElement(region);
+    const toast = makeElement('div', 'pr-toast');
+    toast.append(makeElement('span', 'pr-toast-label', 'NEW PR'));
+    const copy = document.createElement('div');
+    copy.append(makeElement('strong', '', pr.name), makeElement('small', '', `${pr.type === 'weight' ? 'Top weight' : 'Estimated 1RM'} · ${formatWeight(pr.value)} ${pr.unit}`));
+    toast.append(copy);
+    region.append(toast);
+    setTimeout(() => {
+      toast.classList.add('leaving');
+      setTimeout(() => toast.remove(), 220);
+    }, 3600);
+  }
+
+  function announcePRs(exercises, excludeDate = null) {
+    exercises.forEach((exercise) => {
+      const pr = findExercisePR(exercise, excludeDate);
+      if (!pr) return;
+      const key = `${Progression.exerciseKey(pr.name)}:${pr.type}`;
+      if ((notifiedPRs.get(key) || 0) >= pr.metricKg) return;
+      notifiedPRs.set(key, pr.metricKg);
+      showPRToast(pr);
+    });
+  }
+
+  function handleActiveSetCompleted(checkbox) {
+    if (!checkbox.checked) return;
+    startRestTimer();
+    const row = checkbox.closest('.session-set-row');
+    const exerciseName = $('h3', checkbox.closest('.active-exercise-card'))?.textContent;
+    if (!exerciseName || !row) return;
+    const reps = $(`[data-performance-reps="${checkbox.dataset.setKey}"]`, row)?.value;
+    const weight = $(`[data-performance-weight="${checkbox.dataset.setKey}"]`, row)?.value;
+    announcePRs([{ name: exerciseName, sets: [{ reps, weight, unit: state.settings.weightUnit }] }]);
   }
 
   function initializeFeatures() {
@@ -1529,6 +1944,10 @@
     $('#syncNowButton').addEventListener('click', syncNow);
     $('#signOutButton').addEventListener('click', signOut);
     $('#startWorkoutButton').addEventListener('click', () => workoutLauncher.start());
+    $('#activeExerciseList').addEventListener('change', (event) => {
+      const checkbox = event.target.closest('.session-set-check');
+      if (checkbox) handleActiveSetCompleted(checkbox);
+    });
     $('#calendarGrid').addEventListener('click', (event) => {
       const day = event.target.closest('.calendar-day');
       if (day) selectDate(day.dataset.date);
@@ -1646,12 +2065,22 @@
     play();
   }
 
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator) || !['http:', 'https:'].includes(window.location.protocol)) return;
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch((error) => console.warn('Offline shell registration failed:', error));
+    }, { once: true });
+  }
+
   setupIntro();
   initializeFeatures();
   bindEvents();
+  initializeProgressionChart();
+  initializeRestTimer();
   render();
   renderAuthState();
   setupSupabase();
+  registerServiceWorker();
 })();
 
 

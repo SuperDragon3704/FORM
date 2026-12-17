@@ -600,3 +600,62 @@ body.intro-open { overflow: hidden; }
 
 
 
+
+/* Progression chart, rest timer, and PR feedback. */
+.progression-chart-card { margin-bottom: 18px; padding: 22px 24px 18px; }
+.progression-chart-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+.progression-chart-header h2 { margin: 0; font-size: 17px; font-weight: 620; letter-spacing: -.02em; }
+.chart-trend { min-height: 24px; padding: 5px 8px; border-radius: 6px; color: var(--subtle); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-trend.up { background: rgba(34, 197, 94, .07); color: #86efac; }
+.chart-trend.down { background: rgba(225, 29, 72, .07); color: #fb7185; }
+.progression-chart-controls { margin-top: 17px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.chart-mode-toggle { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: #101318; }
+.chart-mode-toggle button { min-height: 30px; padding: 5px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--subtle); font-size: 9px; }
+.chart-mode-toggle button:hover { color: var(--text); }
+.chart-mode-toggle button.active { background: var(--surface-hover); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.chart-exercise-field select { min-width: 180px; max-width: 260px; height: 37px; padding: 0 30px 0 10px; border: 1px solid var(--border-strong); border-radius: 7px; outline: 0; background: #12151a; color: var(--muted); font-size: 10px; }
+.chart-exercise-field select:focus { border-color: var(--accent); }
+.progression-chart-stage { position: relative; height: 250px; margin-top: 13px; }
+#progressionChart { display: block; width: 100%; height: 100%; }
+.chart-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; border: 1px dashed var(--border); border-radius: 9px; background: rgba(15,17,21,.35); text-align: center; }
+.chart-empty strong { color: var(--muted); font-size: 12px; font-weight: 580; }
+.chart-empty span { max-width: 300px; color: var(--subtle); font-size: 10px; line-height: 1.5; }
+.chart-tooltip { position: absolute; z-index: 3; max-width: 210px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 7px; background: #252b33; box-shadow: 0 8px 25px rgba(0,0,0,.35); color: var(--text); font-size: 10px; line-height: 1.5; white-space: nowrap; pointer-events: none; transform: translate(-50%, calc(-100% - 10px)); }
+.chart-tooltip strong { display: block; color: #fb7185; font-size: 11px; font-variant-numeric: tabular-nums; }
+
+
+
+.rest-timer { position: fixed; z-index: 210; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); width: min(390px, calc(100vw - 28px)); padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 15px; background: rgba(22, 26, 32, .96); box-shadow: 0 15px 45px rgba(0,0,0,.48); backdrop-filter: blur(15px); transform: translateX(-50%); }
+.workout-launch .rest-timer { z-index: 40; }
+.rest-timer-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+.rest-timer-label { color: var(--accent); font-size: 9px; font-weight: 750; letter-spacing: .13em; }
+.rest-timer time { color: var(--text); font-size: 24px; font-weight: 680; font-variant: tabular-nums; letter-spacing: -.04em; }
+.rest-dismiss { justify-self: end; width: 25px; height: 25px; padding: 0; border: 0; background: transparent; color: var(--subtle); font-size: 19px; line-height: 1; }
+.rest-dismiss:hover { color: var(--text); }
+.rest-timer-track { height: 2px; margin: 8px 0 10px; overflow: hidden; border-radius: 2px; background: var(--border-strong); }
+.rest-timer-track span { display: block; width: 100%; height: 100%; background: var(--accent); transition: width .2s linear; }
+.rest-timer-presets, .rest-timer-actions { display: flex; justify-content: center; gap: 5px; }
+.rest-timer button { color: var(--muted); font-size: 9px; }
+.rest-timer-presets button { flex: 1; min-height: 27px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: #101318; }
+.rest-timer-presets button:hover, .rest-timer-presets button.active { border-color: rgba(225,29,72,.45); color: #fda4af; }
+.rest-timer-actions { margin-top: 6px; }
+.rest-timer-actions button { min-width: 65px; padding: 5px 10px; border: 0; border-radius: 5px; background: transparent; }
+.rest-timer-actions button:hover { background: var(--surface-hover); color: var(--text); }
+.pr-toast-region { position: fixed; z-index: 220; right: 24px; bottom: 82px; display: grid; gap: 8px; pointer-events: none; }
+.workout-launch .pr-toast-region { z-index: 45; bottom: 175px; }
+.pr-toast { min-width: 245px; max-width: min(360px, calc(100vw - 32px)); padding: 12px 15px; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 11px; border: 1px solid rgba(225,29,72,.5); border-radius: 10px; background: #251820; box-shadow: 0 12px 40px rgba(0,0,0,.4); animation: toast-in .2s ease; }
+.pr-toast-label { padding: 4px 6px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 8px; font-weight: 800; letter-spacing: .08em; }
+.pr-toast strong { display: block; color: #fff1f2; font-size: 12px; }
+.pr-toast small { display: block; margin-top: 2px; color: #fda4af; font-size: 10px; }
+.pr-toast.leaving { opacity: 0; transform: translateY(6px); transition: .2s ease; }
+@media (max-width: 700px) {
+  .progression-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .progression-stats .stat-card { min-width: 0; }
+  .progression-chart-card { padding: 18px 14px 14px; }
+  .progression-chart-controls { align-items: stretch; flex-direction: column; }
+  .chart-mode-toggle { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .chart-mode-toggle button { min-width: 0; padding: 5px 4px; line-height: 1.35; }
+  .chart-exercise-field select { width: 100%; max-width: none; }
+  .progression-chart-stage { height: 220px; }
+  .pr-toast-region, .workout-launch .pr-toast-region { right: 14px; bottom: 176px; }
+}
